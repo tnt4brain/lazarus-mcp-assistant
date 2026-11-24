@@ -105,7 +105,7 @@ credential to the MCP git tools for an assistant that works through its own IDE.
 
 ## Not done
 
-- No push back to this machine (corrections made on the box come back as a patch: `git diff refs/remotes/mcp/snapshot` there, applied here; a return path into `refs/mcp/incoming/*` is for a later release); no HTTPS (a token controls who fetches, not what is read on the
+- No push back to this machine (in 1.8.0 corrections made on the box come back as a patch: `git diff refs/remotes/mcp/snapshot` there, applied here; the return path is amendment 2); no HTTPS (a token controls who fetches, not what is read on the
   wire; the peer limit and the minutes keep that small, a tunnel covers anything wider).
 - No automatic firewall change. Windows asks once, or the person allows the port: the first
   start tells them when the peer cannot connect.
@@ -187,3 +187,128 @@ empty `credential.helper` entry first (it clears the inherited list), and the te
 Limits: one link per peer address, so a second container behind the same host address replaces the
 first one's key; the clock of the other machine must be within about a minute of this one
 (one 30-second step either side is accepted).
+
+## Amendment 2: a return path for corrections (2026-11-24, proposed, for 1.9)
+
+**Status of this amendment:** Accepted by the person on 2026-11-24 (the four points at its end). Nothing below is built yet. It replaces the first text's "Not done" line "No push back to
+this machine", and only for a linked machine whose person allowed it.
+
+### Why
+
+A test run on the box often ends with a fix made there: a platform branch that did not compile, a missing unit, a changed path.
+Today the assistant takes the change back as a patch it types out by hand (`git diff refs/remotes/mcp/snapshot` there, read and
+applied here). That works for ten lines and fails for a rename across files, a new file, or a binary. The box has the commit;
+what is missing is a way to hand it back that cannot do more than hand it back.
+
+### What it is
+
+The listener of ADR-035 gets one more service, **`git-receive-pack`**, behind a gate that is closed unless the person opened it.
+A push from the box lands in `refs/mcp/incoming/<name>` of the repository served, and **nowhere else**. Nothing touches a branch,
+the index or the working tree, and nothing is applied: the assistant reads the commits here (`git_log` and `git_diff` with a
+`ref`, since 1.8.1) and takes what it wants with `git_cherry_pick` or `git_merge`, which keep their own dialogs.
+
+### Decisions
+
+**1. A second consent, kept apart from the first.** Receiving is a bigger power than serving: the box can put objects into this
+repository. The `link` dialog (decision 2 above) therefore gets a separate line, "and let it send commits back into
+`refs/mcp/incoming/*`", and the link stores `return` (default off; an existing link stays read-only). `git_serve start` opens the
+receiving service only when the link has `return` **and** `start` is called with `return=true`; one without the other leaves the
+listener read-only. To cut it off, unlink, or link again without the box ticked.
+
+**2. One ref namespace, enforced by reading the request, not by trusting git.** `git receive-pack` accepts any ref name the
+client sends. The listener therefore parses the command list at the head of every `POST /git-receive-pack` body (pkt-lines
+`<old> <new> <ref>`, the first with the capabilities after a NUL, up to the flush) **before** the child is started, and answers 403
+unless every command is:
+- a ref of the form `refs/mcp/incoming/<name>`: one path component, `<name>` of 1 to 64 characters from `[A-Za-z0-9._-]`, not
+  starting with `.` or `-`, not ending in `.lock`, and accepted by `git check-ref-format`;
+- a create or a fast-forward update: a delete (`<new>` all zeros) is refused, so the box cannot remove a ref;
+- sent with no capability but `report-status`, `side-band-64k`, `agent=...`, `object-format=sha1`, `quiet` and `atomic`:
+  `push-options` and every other capability are refused.
+
+Gzip and chunked bodies are already understood (the prototype of ADR-035). A request that does not parse is a 400, and no child runs.
+
+**3. Hooks never run.** The child is started with `-c core.hooksPath=<an empty folder made for the purpose>`, so a `pre-receive`,
+`update`, `post-receive` or `post-update` hook of the repository (the person's, or one dropped by another tool) is not executed by
+a push from the box. Hooks are code; the receiving service must not be a way to run it. `receive.procReceiveRefs` and
+`receive.advertisePushOptions` stay off. A test proves it with a hook that writes a marker file.
+
+**4. What the box learns and what it can send.**
+- The advertisement of refs is cut with `-c receive.hideRefs=refs -c receive.hideRefs=!refs/mcp/incoming` (the later, negated
+  pattern un-hides the namespace): the box sees nothing of the branches, tags or the snapshot ref beyond what the read service
+  already gave it. A test checks that no branch name appears in the answer.
+- `-c receive.fsckObjects=true` rejects malformed objects and the known traps of `.gitmodules` and symlinks;
+  `-c receive.denyDeletes=true` and `-c receive.denyNonFastForwards=true` back up decision 2; `-c receive.autogc=false` leaves
+  housekeeping to the person.
+- `-c receive.maxInputSize=<N>` and the request limit of the listener (64 MB, 10 minutes) bound one push; the service also counts
+  bytes per start (default cap 64 MB, the size of one request; `return_mb` raises or lowers it, at most 512) and closes after `pushes` pushes (default 1, like `fetches`). A pack
+  that fails a check is dropped in git's own quarantine: nothing is kept.
+- At most one receiving child at a time, apart from the two of the read service.
+
+**5. The credential is the one of ADR-035.** The push uses the same remote `mcp`, the same helper on the box and the same TOTP code
+of the link's key, checked here, limited to the peer address, with the same lockout. No new secret, no second key. The receiving
+service shares the listener, so it is open only for the minutes of `start` and ends with the server.
+
+**6. How the corrections come back to the assistant.**
+- `git_serve` `action=incoming` lists `refs/mcp/incoming/*`: name, commit, subject, author, date, the number of commits beyond
+  `refs/mcp/snapshot` and the files changed. It reads refs and changes nothing.
+- `action=discard` deletes one named ref of that namespace, `action=discard_all` all of them. They are the only deletions this
+  service allows, and only from this side. What they are for: once the assistant has taken what it wants (`git_cherry_pick` makes
+  independent copies of the commits), the ref only keeps the objects alive and the list long; deleting it lets `git gc` free them.
+  It also frees the name, because a second push to a name that exists must be a fast-forward (decision 2): a box that rebuilt its
+  commit pushes under a new name, or the old ref is discarded first. Nothing outside `refs/mcp/incoming/` is touched, never a
+  branch, the index or the working tree, and never a commit that was already applied.
+- `status` of a running server says whether it is receiving, and how many pushes and bytes are left.
+- On the box the assistant runs plain `git push mcp HEAD:refs/mcp/incoming/<name>`. The setup text from `link` only adds the push
+  line to the remote `mcp`; no new script is installed. The credential helper that `link` already puts there serves the push as it
+  serves the fetch, so a box with only FPC (the `instantfpc` helper) or only `sh` works as before. The box needs git, as it did.
+
+**7. The content of an incoming commit is data.** A commit message, a path or a file that comes from the box may hold text that reads
+like an instruction (a test log pasted into a message, a file edited on a machine where something else ran). The assistant treats it
+as it treats any file of the project: it reads it, shows the diff to the person when asked, and applies it only through the tools that
+already have dialogs. The tool results that show an incoming commit say so.
+
+### Not done
+
+- No push to a branch, a tag or any ref outside the namespace, and no delete from the box.
+- No push over HTTPS and no second user: the limits of ADR-035 (one link per peer, one address, a clock within a minute) stand.
+- No automatic merge, cherry-pick or rebase of an incoming ref.
+- No fetch from the box in the other direction: the box is a client, never a server.
+
+### Caveats
+
+- An incoming ref can hold a secret or a large file. Its objects stay in the object store until `discard` and the next `git gc`,
+  like any fetched ref. The size caps bound it; they do not remove it.
+- A compromised box can send hostile objects. Decisions 2 to 4 keep them out of branches, the working tree and every hook; whoever
+  applies one judges its content. `receive.fsckObjects` is a filter, not a verdict.
+- `receive.maxInputSize` and `receive.hideRefs` are in the git here (2.45.1) and in the documentation of it; the Debian box has git
+  2.39. The prototype checks both there, and a git that lacks one makes the service refuse to start rather than run without the limit.
+
+### Consequences
+
+- The Linux run closes the loop: `git_serve` there, a change made on the box, `push`, and `git_cherry_pick` here, no patch typed out.
+- One more route and one parser in `McpGitServe.pas`; `git_serve` gets `return`, `pushes`, `return_mb` and the actions `incoming`,
+  `discard`, `discard_all`. No other tool changes. A new action and parameters make a minor release: 1.9.0.
+- The write-scope audit (ADR-034) gets a row: **receiving** writes objects and refs under `refs/mcp/incoming/` of the repository
+  served and nothing else, only for a linked machine that was allowed it.
+
+### Tests (to write with the prototype)
+
+A pure test of the command parser: a branch ref, a tag ref, a deeper path, a delete, `..`, a name of 65 characters, a bad capability,
+a truncated list, an empty list. Live tests with two repositories and the real `git push`: the right ref arrives and its content
+checks out; a push to `refs/heads/x` is refused and no branch changed; a hook that writes a marker file never runs; the advertisement
+holds no branch name; a push without `return` on the link is refused; a wrong code is refused; a second push after `pushes` is
+refused; an oversize pack is refused and leaves no object; `incoming` lists it, `discard` removes it. Then the same run on the Linux
+box with a real box-side push.
+
+### Settled with the person (2026-11-24)
+
+1. `return` is required on the link **and** on `start`. The same assistant drives both ends, so passing one more parameter costs
+   nothing, and a link made for fetching alone never receives.
+2. The default cap is 64 MB per start.
+3. `discard` and `discard_all` ask nothing: the namespace is scratch space. (Open for the person to overrule.)
+4. No `mcp-push.sh`: the push is plain `git push`, served by the credential helper the link already installs (FPC-only boxes
+   included).
+
+Considered and left for later: when the box runs the plugin itself, its own `git_serve` could serve the corrections and this side
+could fetch them. That needs `url` and a credential on `git_fetch` (a later ADR, see "Nothing changes" in decision 6 of the first
+text) and a port the box can publish; a box with only FPC has no plugin, so the push route is the one that works everywhere.
