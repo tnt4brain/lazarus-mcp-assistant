@@ -11,7 +11,7 @@ unit TGitServeTests;
 interface
 
 uses
-  fpcunit, testregistry, McpUtils;
+  fpcunit, testregistry, McpUtils, McpGitServe;
 
 type
   TTestGitServe = class(TTestCase)
@@ -22,6 +22,9 @@ type
     function GitRun(const ADir: string; const AArgs: array of string; out AOut: string): Boolean;
     function FetchWith(const ACode: string; AServerUrl: string): Boolean;
     function Fetch(const AServerUrl, ACode: string): Boolean;
+    function MakeBox: string;
+    function Push(const ABox: string; ASrv: TGitServe; const ASpec: string; out AOut: string): Boolean;
+    function Rev(const ADir, ARef: string): string;
   protected
     procedure SetUp; override;
     procedure TearDown; override;
@@ -43,13 +46,24 @@ type
     procedure TestKeyFingerprint;
     procedure TestConnectionsAreCounted;
     procedure TestLastObjectIdSkipsWarnings;
+    { ADR-035 amendment 2: the return path }
+    procedure TestIncomingRefNames;
+    procedure TestReceiveCommandsAreChecked;
+    procedure TestPushIntoIncoming;
+    procedure TestPushToABranchIsRefused;
+    procedure TestPushWithoutReceiveIsRefused;
+    procedure TestPushRunsNoHook;
+    procedure TestAdvertisementHidesTheBranches;
+    procedure TestPushLimitClosesTheListener;
+    procedure TestPushOverTheCapIsRefused;
   end;
 
 implementation
 
 uses
   {$IFDEF WINDOWS} Windows, {$ENDIF}
-  Classes, SysUtils, FileUtil, Process, base64, McpGitServe;
+  {$IFDEF UNIX} BaseUnix, {$ENDIF}
+  Classes, SysUtils, FileUtil, Process, base64;
 
 function Hex(const S: string): string;
 begin
@@ -410,7 +424,307 @@ begin
   end;
 end;
 
+{ ── ADR-035 amendment 2: the return path ─────────────────────────────────── }
+
+function Pkt(const S: string): string;
+begin
+  Result := LowerCase(IntToHex(Length(S) + 4, 4)) + S;
+end;
+
+function Cmd(const ARef: string): string;
+begin
+  Result := StringOfChar('0', 40) + ' ' + StringOfChar('a', 40) + ' ' + ARef;
+end;
+
+procedure WriteLf(const AFile, AText: string);
+var
+  F : TFileStream;
+begin
+  F := TFileStream.Create(AFile, fmCreate);
+  try
+    F.WriteBuffer(AText[1], Length(AText));
+  finally
+    F.Free;
+  end;
+end;
+
+{ The other machine: a clone of the served repository with one commit of its own. }
+function TTestGitServe.MakeBox: string;
+var
+  Out_ : string;
+begin
+  Result := FBase + PathDelim + 'box';
+  GitRun(FBase, ['clone', '-q', FRepo, 'box'], Out_);
+  GitRun(Result, ['config', 'user.email', 'b@example.com'], Out_);
+  GitRun(Result, ['config', 'user.name', 'B'], Out_);
+  with TStringList.Create do
+  try
+    Add('fixed on the box');
+    SaveToFile(Result + PathDelim + 'b.txt');
+  finally
+    Free;
+  end;
+  GitRun(Result, ['add', 'b.txt'], Out_);
+  GitRun(Result, ['commit', '-q', '-m', 'fix from the box'], Out_);
+end;
+
+function TTestGitServe.Push(const ABox: string; ASrv: TGitServe; const ASpec: string;
+  out AOut: string): Boolean;
+var
+  Code : string;
+  Left : Integer;
+begin
+  Code := ASrv.Code(Left);
+  Result := GitRun(ABox, ['-c', 'credential.helper=', '-c', 'http.extraHeader=Authorization: Basic ' +
+    EncodeStringBase64('mcp:' + Code), 'push', '-q', 'http://127.0.0.1:' + IntToStr(ASrv.Port) +
+    '/repo.git', ASpec], AOut);
+end;
+
+function TTestGitServe.Rev(const ADir, ARef: string): string;
+var
+  Out_ : string;
+begin
+  if GitRun(ADir, ['rev-parse', '--verify', '-q', ARef], Out_) then Result := Trim(Out_)
+  else Result := '';
+end;
+
+procedure TTestGitServe.TestIncomingRefNames;
+begin
+  CheckTrue(McpIncomingRefOk('refs/mcp/incoming/fix1'), 'a plain name');
+  CheckTrue(McpIncomingRefOk('refs/mcp/incoming/box-2.fix_a'), 'dots, dashes, underscores');
+  CheckTrue(McpIncomingRefOk('refs/mcp/incoming/' + StringOfChar('a', 64)), '64 characters');
+  CheckFalse(McpIncomingRefOk('refs/mcp/incoming/' + StringOfChar('a', 65)), '65 characters');
+  CheckFalse(McpIncomingRefOk('refs/mcp/incoming/'), 'no name');
+  CheckFalse(McpIncomingRefOk('refs/mcp/incoming'), 'the namespace itself');
+  CheckFalse(McpIncomingRefOk('refs/heads/main'), 'a branch');
+  CheckFalse(McpIncomingRefOk('refs/tags/v1'), 'a tag');
+  CheckFalse(McpIncomingRefOk('refs/mcp/snapshot'), 'the snapshot');
+  CheckFalse(McpIncomingRefOk('refs/mcp/incoming/a/b'), 'two components');
+  CheckFalse(McpIncomingRefOk('refs/mcp/incoming/a..b'), 'two dots');
+  CheckFalse(McpIncomingRefOk('refs/mcp/incoming/.hidden'), 'a leading dot');
+  CheckFalse(McpIncomingRefOk('refs/mcp/incoming/-x'), 'a leading dash');
+  CheckFalse(McpIncomingRefOk('refs/mcp/incoming/a.'), 'a trailing dot');
+  CheckFalse(McpIncomingRefOk('refs/mcp/incoming/a.lock'), 'a lock file');
+  CheckFalse(McpIncomingRefOk('refs/mcp/incoming/a b'), 'a space');
+  CheckFalse(McpIncomingRefOk('refs/mcp/incoming/a@{1}'), 'a reflog form');
+  CheckFalse(McpIncomingRefOk('refs/mcp/incoming/../heads/x'), 'a way out');
+end;
+
+procedure TTestGitServe.TestReceiveCommandsAreChecked;
+const
+  Caps = 'report-status side-band-64k agent=git/2.45.1';
+var
+  Why : string;
+  Refs : TStringList;
+
+  function Ok(const ABody: string): Boolean;
+  begin
+    Result := McpCheckReceiveCommands(ABody, Why, nil);
+  end;
+
+begin
+  CheckTrue(Ok(Pkt(Cmd('refs/mcp/incoming/fix1') + #0 + Caps) + '0000PACK'), 'one good command: ' + Why);
+  CheckTrue(Ok(Pkt(Cmd('refs/mcp/incoming/fix1') + #0 + Caps + #10) + '0000'), 'with a newline: ' + Why);
+  CheckTrue(Ok(Pkt(Cmd('refs/mcp/incoming/fix1') + #0) + '0000'), 'no capabilities: ' + Why);
+  Refs := TStringList.Create;
+  try
+    CheckTrue(McpCheckReceiveCommands(Pkt(Cmd('refs/mcp/incoming/a') + #0 + Caps) +
+      Pkt(Cmd('refs/mcp/incoming/b')) + '0000', Why, Refs), Why);
+    CheckEquals(2, Refs.Count, 'two refs');
+    CheckEquals('refs/mcp/incoming/b', Refs[1]);
+  finally
+    Refs.Free;
+  end;
+  CheckFalse(Ok(Pkt(Cmd('refs/heads/main') + #0 + Caps) + '0000'), 'a branch');
+  CheckTrue(Pos('only refs/mcp/incoming', Why) > 0, 'says why: ' + Why);
+  CheckFalse(Ok(Pkt(Cmd('refs/tags/v1') + #0 + Caps) + '0000'), 'a tag');
+  CheckFalse(Ok(Pkt(Cmd('refs/mcp/incoming/a/b') + #0 + Caps) + '0000'), 'a deeper path');
+  CheckFalse(Ok(Pkt(Cmd('refs/mcp/incoming/' + StringOfChar('x', 65)) + #0 + Caps) + '0000'), '65 characters');
+  CheckFalse(Ok(Pkt(Cmd('refs/mcp/incoming/a') + #0 + Caps) + Pkt(Cmd('refs/heads/x')) + '0000'),
+    'one good command and one bad');
+  CheckFalse(Ok(Pkt(StringOfChar('a', 40) + ' ' + StringOfChar('0', 40) + ' refs/mcp/incoming/x' + #0 + Caps) +
+    '0000'), 'a delete');
+  CheckTrue(Pos('delete', Why) > 0, 'says delete: ' + Why);
+  CheckFalse(Ok(Pkt(Cmd('refs/mcp/incoming/a') + #0 + Caps + ' push-options') + '0000'), 'push-options');
+  CheckFalse(Ok(Pkt(Cmd('refs/mcp/incoming/a') + #0 + Caps + ' unknown-thing') + '0000'), 'an unknown capability');
+  CheckFalse(Ok(Pkt(Cmd('refs/mcp/incoming/a') + #0 + Caps) + Pkt(Cmd('refs/mcp/incoming/b') + #0 + Caps) +
+    '0000'), 'capabilities on a second command');
+  CheckFalse(Ok(Pkt('shallow ' + StringOfChar('a', 40)) + '0000'), 'a shallow line');
+  CheckFalse(Ok(Pkt(Cmd('refs/mcp/incoming/a') + #0 + Caps)), 'no flush');
+  CheckFalse(Ok(''), 'nothing at all');
+  CheckFalse(Ok('0000'), 'a flush and nothing else');
+  CheckFalse(Ok('hello world'), 'not pkt-lines');
+  CheckFalse(Ok('00zz' + StringOfChar('a', 90)), 'not hex');
+  CheckFalse(Ok('0200' + Cmd('refs/mcp/incoming/a')), 'a length beyond the body');
+  CheckFalse(Ok(Pkt(Copy(Cmd('refs/mcp/incoming/a'), 1, 70)) + '0000'), 'a short command');
+end;
+
+procedure TTestGitServe.TestPushIntoIncoming;
+var
+  Srv : TGitServe;
+  Why, Box, Out_ : string;
+begin
+  if FGit = '' then Ignore('no git');
+  Srv := TGitServe.Create(FGit, FRepo, '127.0.0.1', McpServeKey('tok'));
+  try
+    Srv.Receive := True;
+    CheckTrue(Srv.Start(1, Why), Why);
+    Box := MakeBox;
+    CheckTrue(Push(Box, Srv, 'HEAD:refs/mcp/incoming/fix1', Out_), 'the push: ' + Out_);
+    CheckEquals(1, Srv.Pushed, 'one push counted');
+    CheckTrue(Srv.Received > 0, 'bytes counted');
+    CheckEquals(Rev(Box, 'HEAD'), Rev(FRepo, 'refs/mcp/incoming/fix1'), 'the ref holds the box commit');
+    CheckFalse(FileExists(FRepo + PathDelim + 'b.txt'), 'the working tree is untouched');
+  finally
+    Srv.Free;
+  end;
+end;
+
+procedure TTestGitServe.TestPushToABranchIsRefused;
+var
+  Srv : TGitServe;
+  Why, Box, Out_, Before : string;
+begin
+  if FGit = '' then Ignore('no git');
+  Srv := TGitServe.Create(FGit, FRepo, '127.0.0.1', McpServeKey('tok'));
+  try
+    Srv.Receive := True;
+    CheckTrue(Srv.Start(1, Why), Why);
+    Box := MakeBox;
+    Before := Rev(FRepo, 'HEAD');
+    CheckFalse(Push(Box, Srv, 'HEAD:refs/heads/evil', Out_), 'a new branch is refused');
+    CheckEquals('', Rev(FRepo, 'refs/heads/evil'), 'no such branch');
+    CheckFalse(Push(Box, Srv, 'HEAD:refs/tags/evil', Out_), 'a tag is refused');
+    CheckEquals('', Rev(FRepo, 'refs/tags/evil'), 'no such tag');
+    CheckFalse(Push(Box, Srv, ':refs/mcp/incoming/x', Out_), 'a delete is refused');
+    CheckEquals(Before, Rev(FRepo, 'HEAD'), 'HEAD did not move');
+    CheckEquals(0, Srv.Pushed, 'nothing was accepted');
+  finally
+    Srv.Free;
+  end;
+end;
+
+procedure TTestGitServe.TestPushWithoutReceiveIsRefused;
+var
+  Srv : TGitServe;
+  Why, Box, Out_ : string;
+begin
+  if FGit = '' then Ignore('no git');
+  Srv := TGitServe.Create(FGit, FRepo, '127.0.0.1', McpServeKey('tok'));
+  try
+    CheckTrue(Srv.Start(1, Why), Why);
+    Box := MakeBox;
+    CheckFalse(Push(Box, Srv, 'HEAD:refs/mcp/incoming/fix1', Out_), 'a read-only server refuses a push');
+    CheckEquals('', Rev(FRepo, 'refs/mcp/incoming/fix1'), 'nothing arrived');
+  finally
+    Srv.Free;
+  end;
+end;
+
+procedure TTestGitServe.TestPushRunsNoHook;
+var
+  Srv : TGitServe;
+  Why, Box, Out_, Hook, Marker, Control : string;
+begin
+  if FGit = '' then Ignore('no git');
+  Marker := StringReplace(FBase + PathDelim + 'hook_ran', '\', '/', [rfReplaceAll]);
+  Hook := FRepo + PathDelim + '.git' + PathDelim + 'hooks' + PathDelim + 'pre-receive';
+  ForceDirectories(ExtractFilePath(Hook));
+  WriteLf(Hook, '#!/bin/sh' + #10 + 'echo ran > "' + Marker + '"' + #10 + 'exit 0' + #10);
+  {$IFDEF UNIX}
+  FpChmod(Hook, &755);
+  {$ENDIF}
+  Box := MakeBox;
+  { control: a plain local push runs the hook, so a missing marker below means something }
+  GitRun(Box, ['push', '-q', FRepo, 'HEAD:refs/mcp/incoming/control'], Out_);
+  Control := Marker;
+  if not FileExists(Control) then Ignore('hooks do not run here at all (no sh?): ' + Out_);
+  DeleteFile(Control);
+  Srv := TGitServe.Create(FGit, FRepo, '127.0.0.1', McpServeKey('tok'));
+  try
+    Srv.Receive := True;
+    CheckTrue(Srv.Start(1, Why), Why);
+    CheckTrue(Push(Box, Srv, 'HEAD:refs/mcp/incoming/viaserver', Out_), 'the push: ' + Out_);
+    CheckFalse(FileExists(Marker), 'the pre-receive hook of the repository did not run');
+    CheckEquals(Rev(Box, 'HEAD'), Rev(FRepo, 'refs/mcp/incoming/viaserver'), 'and the push arrived');
+  finally
+    Srv.Free;
+  end;
+end;
+
+procedure TTestGitServe.TestAdvertisementHidesTheBranches;
+var
+  Srv : TGitServe;
+  Why, Out_, Curl, Code : string;
+  Left : Integer;
+begin
+  if FGit = '' then Ignore('no git');
+  Curl := FindDefaultExecutablePath('curl');
+  if Curl = '' then Ignore('no curl');
+  GitRun(FRepo, ['branch', 'secret-branch'], Out_);
+  GitRun(FRepo, ['tag', 'secret-tag'], Out_);
+  Srv := TGitServe.Create(FGit, FRepo, '127.0.0.1', McpServeKey('tok'));
+  try
+    Srv.Receive := True;
+    CheckTrue(Srv.Start(1, Why), Why);
+    Code := Srv.Code(Left);
+    CheckTrue(RunCommand(Curl, ['-s', '-m', '20', '-u', 'mcp:' + Code,
+      'http://127.0.0.1:' + IntToStr(Srv.Port) + '/repo.git/info/refs?service=git-receive-pack'], Out_), 'curl');
+    CheckTrue(Pos('# service=git-receive-pack', Out_) > 0, 'the answer is an advertisement: ' + Out_);
+    CheckTrue(Pos('report-status', Out_) > 0, 'with capabilities');
+    CheckEquals(0, Pos('secret-branch', Out_), 'no branch name');
+    CheckEquals(0, Pos('secret-tag', Out_), 'no tag name');
+    CheckEquals(0, Pos('refs/heads', Out_), 'no heads at all');
+  finally
+    Srv.Free;
+  end;
+end;
+
+procedure TTestGitServe.TestPushLimitClosesTheListener;
+var
+  Srv : TGitServe;
+  Why, Box, Out_ : string;
+  I : Integer;
+begin
+  if FGit = '' then Ignore('no git');
+  Srv := TGitServe.Create(FGit, FRepo, '127.0.0.1', McpServeKey('tok'));
+  try
+    Srv.Receive := True;
+    Srv.PushLimit := 1;
+    CheckTrue(Srv.Start(1, Why), Why);
+    Box := MakeBox;
+    CheckTrue(Push(Box, Srv, 'HEAD:refs/mcp/incoming/one', Out_), 'the push: ' + Out_);
+    for I := 1 to 100 do
+      if Srv.Running then Sleep(20);
+    CheckFalse(Srv.Running, 'closed itself after the push');
+    CheckFalse(Push(Box, Srv, 'HEAD:refs/mcp/incoming/two', Out_), 'a second push finds nobody');
+  finally
+    Srv.Free;
+  end;
+end;
+
+procedure TTestGitServe.TestPushOverTheCapIsRefused;
+var
+  Srv : TGitServe;
+  Why, Box, Out_ : string;
+begin
+  if FGit = '' then Ignore('no git');
+  Srv := TGitServe.Create(FGit, FRepo, '127.0.0.1', McpServeKey('tok'));
+  try
+    Srv.Receive := True;
+    Srv.ReceiveCap := 100;
+    CheckTrue(Srv.Start(1, Why), Why);
+    Box := MakeBox;
+    CheckFalse(Push(Box, Srv, 'HEAD:refs/mcp/incoming/big', Out_), 'a push over the cap is refused');
+    CheckEquals('', Rev(FRepo, 'refs/mcp/incoming/big'), 'nothing arrived');
+    CheckEquals(0, Srv.Pushed, 'nothing counted');
+  finally
+    Srv.Free;
+  end;
+end;
+
 initialization
   RegisterTest(TTestGitServe);
 
 end.
+
