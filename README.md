@@ -118,7 +118,10 @@ its settings.
 ### Another assistant, or none started by the IDE
 
 The server does not need Claude Code. **Tools → MCP Assistant → Start MCP Server (no assistant)** starts it and
-shows its address; it also starts with the IDE once it has been started once. To connect an assistant, make a
+shows its address; it also starts with the IDE once it has been started once. If you would rather start it only
+when you need it, untick **Start the server when the IDE starts** (Tools → Options → MCP Assistant → Server) and use
+that menu item. An `ide_rebuild` restarts the IDE too: with the switch off it asks you first, because the server
+stays down afterwards until you start it again. To connect an assistant, make a
 token (**Tools → MCP Assistant → Copy Server Config to Clipboard...**, or **Add token...** in the options) and put
 the server's `url` and the `Authorization` header into that assistant's MCP settings. The config the dialog copies
 is in Claude Code's `mcpServers` format; other assistants name the same two things differently.

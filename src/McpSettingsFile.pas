@@ -22,6 +22,7 @@ type
     FServerPort: Word;
     FListenAddress: string;         { IPv4 the server listens on; 0.0.0.0 = every interface }
     FLastConfigPath: string;
+    FAutoStartServer: Boolean;      { the server starts with the IDE (default); off: only from the menu }
     FClaudePath: string;            { the assistant to launch; '' = claude on PATH }
     FWorkingDirectory: string;      { '' = project directory }
     FConfigArgs: string;            { how it gets the MCP config; '' = not passed (McpLauncher) }
@@ -61,6 +62,9 @@ type
     property ServerPort: Word read FServerPort write FServerPort;
     property ListenAddress: string read FListenAddress write FListenAddress;
     property LastConfigPath: string read FLastConfigPath write FLastConfigPath;
+    { False: the server is not started when the IDE starts; Tools > MCP Assistant > Start MCP
+      Server (or Launch) starts it. }
+    property AutoStartServer: Boolean read FAutoStartServer write FAutoStartServer;
     property ClaudePath: string read FClaudePath write FClaudePath;
     property WorkingDirectory: string read FWorkingDirectory write FWorkingDirectory;
     property ConfigArgs: string read FConfigArgs write FConfigArgs;
@@ -116,6 +120,7 @@ end;
 procedure TMcpIdeSettings.LoadDefaultSettings;
 begin
   FListenAddress       := '127.0.0.1';
+  FAutoStartServer     := True;
   FClaudePath          := '';
   FWorkingDirectory    := '';
   FConfigArgs          := MCP_DEFAULT_CONFIG_ARGS;
@@ -256,6 +261,7 @@ begin
     FServerPort       := FXmlConfig.GetValue('Server/Port', 0);
     FLastConfigPath   := FXmlConfig.GetValue('Server/LastConfigPath', '');
     FListenAddress    := FXmlConfig.GetValue('Server/ListenAddress', '127.0.0.1');
+    FAutoStartServer  := FXmlConfig.GetValue('Server/AutoStart', True);
     FClaudePath      := FXmlConfig.GetValue('Claude/Path', '');
     FWorkingDirectory := FXmlConfig.GetValue('Claude/WorkingDirectory', '');
     { a file from before 1.9.1 has no such entry: it keeps Claude Code's arguments }
@@ -291,6 +297,7 @@ begin
     FXmlConfig.SetValue('Server/Port',           Integer(FServerPort));
     FXmlConfig.SetValue('Server/LastConfigPath', FLastConfigPath);
     FXmlConfig.SetValue('Server/ListenAddress',  FListenAddress);
+    FXmlConfig.SetValue('Server/AutoStart',      FAutoStartServer);
     FXmlConfig.SetValue('Claude/Path',             FClaudePath);
     FXmlConfig.SetValue('Claude/WorkingDirectory', FWorkingDirectory);
     FXmlConfig.SetValue('Claude/ConfigArgs',       FConfigArgs);
