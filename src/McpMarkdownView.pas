@@ -22,8 +22,9 @@ const
 { Show a document: in the tab ATab when there is one, else in a new tab (the oldest tab is
   dropped past MCP_MD_MAX_TABS).  ABaseDir resolves relative image paths.  The window is shown
   without taking the focus. }
+{ AFile <> '': the text is that file's, so a link to another .md file next to it is live. }
 function McpMarkdownShow(const AMarkdown, ATitle, ATab, ABaseDir: string;
-  out ATabId, AError: string): Boolean;
+  out ATabId, AError: string; const AFile: string = ''): Boolean;
 
 { Show a Markdown file (the user's View command): a tab per file, so opening it again
   refreshes that tab.  AText <> '' is used instead of the file's content (an editor buffer
@@ -55,10 +56,15 @@ implementation
 
 uses
   Controls, ComCtrls, ExtCtrls, FPImage, IpHtml, IpHtmlNodes, IpFileBroker,
-  LCLIntf, LazFileUtils, base64, IDEWindowIntf, Dialogs, SrcEditorIntf, IDEExternToolIntf,
+  LCLIntf, LCLType, LazFileUtils, base64, IDEWindowIntf, Dialogs, SrcEditorIntf, IDEExternToolIntf,
   SynEdit, SynHighlighterPas, IDEOptEditorIntf, McpMarkdownHighlight,
   McpMarkdown, McpImageInfo, McpMessages, McpIdeState
   {$IF lcl_fullversion >= 4090000}, EditorOptionsIntf{$ENDIF};
+
+{$IFDEF WINDOWS}
+{ Holds all drawing to a window (and its children) off the screen until LockWindowUpdate(0) }
+function LockWindowUpdate(AWnd: PtrUInt): LongBool; stdcall; external 'user32.dll' name 'LockWindowUpdate';
+{$ENDIF}
 
 const
   MD_FORM_ID = 'McpMarkdownFormID';
@@ -96,11 +102,17 @@ type
     FDeferred   : Boolean;  { SetDocument found no room: FText is rendered once the tab has a size }
     FZoomSteps  : Integer;  { wheel notches (Ctrl) not yet applied }
     FZoomQueued : Boolean;
+    FToggled    : TStringList;  { numbers of the <details> blocks the reader has clicked }
+    FScrollTimer : TTimer;      { puts the scroll position back once IPro has laid the page out }
+    FScrollY     : Integer;
+    FScrollTries : Integer;
+    procedure ScrollTick(Sender: TObject);
     procedure ApplyZoom(Data: PtrInt);
     procedure HookWheel(AControl: TWinControl);
     procedure WheelZoom(Sender: TObject; Shift: TShiftState; WheelDelta: Integer;
       MousePos: TPoint; var Handled: Boolean);
-    procedure RestoreScroll(Data: PtrInt);
+    procedure RenderKeeping(const AText: string; AY: Integer);
+    procedure ToggleDetails(Data: PtrInt);
     procedure ApplyColors;
     function  LoadImage(const AUrl: string; out AWhy: string): TPicture;
     procedure GetImage(Sender: TIpHtmlNode; const URL: string; var Picture: TPicture);
@@ -497,6 +509,14 @@ var
 begin
   if not (Sender is TIpHtmlPanel) then Exit;
   Url := TIpHtmlPanel(Sender).HotURL;
+  { the title of a <details> block: open or shut it once the click has returned (the page
+    cannot be replaced from inside its own click) }
+  if Copy(Url, 1, Length(MD_DETAILS_LINK)) = MD_DETAILS_LINK then
+  begin
+    I := StrToIntDef(Copy(Url, Length(MD_DETAILS_LINK) + 1, 9), -1);
+    if I >= 0 then Application.QueueAsyncCall(@ToggleDetails, I);
+    Exit;
+  end;
   Scheme := MdUrlScheme(Url);
   if Scheme = '' then
   begin
@@ -553,6 +573,11 @@ constructor TMdTab.Create(AOwner: TComponent);
 begin
   inherited Create(AOwner);
   FImages := TStringList.Create;
+  FToggled := TStringList.Create;
+  FScrollTimer := TTimer.Create(Self);
+  FScrollTimer.Enabled := False;
+  FScrollTimer.Interval := 25;
+  FScrollTimer.OnTimer := @ScrollTick;
   FPanel := TIpHtmlPanel.Create(Self);
   FPanel.Parent := Self;
   FPanel.Align := alClient;
@@ -630,9 +655,7 @@ begin
     McpSettings.MarkdownZoom := New - MdBaseSize;  { the next tab, and the next IDE start }
     McpSettings.SaveSettings;
   end;
-  SetDocument(FText);
-  FPanel.VScrollPos := Y;
-  Application.QueueAsyncCall(@RestoreScroll, Y);
+  RenderKeeping(FText, Y);
 end;
 {$POP}
 
@@ -647,6 +670,7 @@ destructor TMdTab.Destroy;
 begin
   Application.RemoveAsyncCalls(Self);    { a queued zoom or scroll restore }
   FImages.Free;
+  FToggled.Free;
   inherited Destroy;
 end;
 
@@ -685,6 +709,10 @@ begin
   ApplyColors;
   C := TMarkdownHtml.Create;
   try
+    C.Toggled := FToggled;
+    C.FileLinks := FFile <> '';       { links to other .md files of a file's folder are live }
+    { IPro sizes headings by itself; follow the zoom (the sizes stay as they were at the base size) }
+    if MdBaseSize > 0 then C.HeadingScale := FPanel.DefaultFontSize * 100 div MdBaseSize;
     Html := C.ToHtml(AMarkdown, FImages);
   finally
     C.Free;
@@ -713,22 +741,65 @@ begin
   end;
 end;
 
-procedure TMdTab.RestoreScroll(Data: PtrInt);
-begin
-  FPanel.VScrollPos := Data;
-end;
-
-{ The file changed: show the new text where the reader was (the layout of a new page
-  is built after SetHtmlFromStr returns, so the position is set again once it is). }
-procedure TMdTab.Follow(const AText: string);
+{ Render AText again with the page scrolled to AY (a details click, a zoom, a changed file). }
+procedure TMdTab.RenderKeeping(const AText: string; AY: Integer);
 var
   Y : Integer;
+  Locked : Boolean;
+begin
+  Y := AY;
+  { IPro lays a page out when it first paints it, and a scroll position beyond the (still empty)
+    range is cut to 0.  Windows: hold the screen, paint once to have the page laid out, set the
+    position, let go: the reader sees no jump.  Elsewhere the timer below sets it again. }
+  Locked := False;
+  {$IFDEF WINDOWS}
+  Locked := FPanel.HandleAllocated and LockWindowUpdate(FPanel.Handle);
+  {$ENDIF}
+  try
+    SetDocument(AText);
+    if Locked then
+      RedrawWindow(FPanel.Handle, nil, 0, RDW_INVALIDATE or RDW_UPDATENOW or RDW_ALLCHILDREN);
+    FPanel.VScrollPos := Y;
+  finally
+    {$IFDEF WINDOWS}
+    if Locked then
+    begin
+      LockWindowUpdate(0);
+      RedrawWindow(FPanel.Handle, nil, 0, RDW_INVALIDATE or RDW_ALLCHILDREN);
+    end;
+    {$ENDIF}
+  end;
+  FScrollY := Y;
+  FScrollTries := 0;
+  FScrollTimer.Enabled := False;
+  FScrollTimer.Enabled := True;
+end;
+
+{ A click on the title of <details> block N: render again with that block the other way round,
+  where the reader was. }
+procedure TMdTab.ToggleDetails(Data: PtrInt);
+var
+  K : Integer;
+begin
+  K := FToggled.IndexOf(IntToStr(Data));
+  if K >= 0 then FToggled.Delete(K) else FToggled.Add(IntToStr(Data));
+  RenderKeeping(FText, FPanel.VScrollPos);
+end;
+
+procedure TMdTab.ScrollTick(Sender: TObject);
+begin
+  FPanel.VScrollPos := FScrollY;
+  Inc(FScrollTries);
+  { done when it took, or after about half a second (the page is shorter than it was) }
+  if (FPanel.VScrollPos = FScrollY) or (FScrollTries >= 20) then
+    FScrollTimer.Enabled := False;
+end;
+
+{ The file changed: show the new text where the reader was. }
+procedure TMdTab.Follow(const AText: string);
 begin
   FSource := NormalizedText(AText);
-  Y := FPanel.VScrollPos;
-  SetDocument(FSource);
-  FPanel.VScrollPos := Y;
-  Application.QueueAsyncCall(@RestoreScroll, Y);
+  RenderKeeping(FSource, FPanel.VScrollPos);
 end;
 
 function TMdTab.FileEditor: TSourceEditorInterface;
@@ -984,7 +1055,7 @@ begin
 end;
 
 function McpMarkdownShow(const AMarkdown, ATitle, ATab, ABaseDir: string;
-  out ATabId, AError: string): Boolean;
+  out ATabId, AError: string; const AFile: string): Boolean;
 var
   Tab : TMdTab;
   Title : string;
@@ -1008,6 +1079,8 @@ begin
     if Title = '' then Title := 'Document';
     Tab.Caption := Title;
     Tab.FBaseDir := ABaseDir;
+    if AFile <> '' then Tab.FFile := AFile;     { before the first render: it decides on links }
+    Tab.FToggled.Clear;          { a new text: its blocks start as their tags say }
     Tab.SetDocument(AMarkdown);
     GForm.Pages.ActivePage := Tab;
     { shown, not activated: the user keeps typing where they were (ADR-011) }
@@ -1084,7 +1157,7 @@ begin
     if Assigned(Tab) then Reuse := Tab.Id;
   end;
   if not McpMarkdownShow(Text, ExtractFileName(AFile), Reuse, ExtractFilePath(AFile),
-                         TabId, Err) then
+                         TabId, Err, AFile) then
   begin
     AError := Err; Exit;
   end;

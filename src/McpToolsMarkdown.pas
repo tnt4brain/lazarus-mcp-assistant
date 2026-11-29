@@ -138,7 +138,8 @@ begin
     'For a document that lives in a file give file instead of the text: one tab per file, kept ' +
     'up to date as the file or its editor changes, and no text to send each time. ' +
     'Beyond plain GFM: > [!note] alerts, footnotes, [[_TOC_]], :emoji:, <kbd>, <sub>, <sup>, ' +
-    '<br>; <!-- comments --> are hidden and other raw HTML is shown as text. A fenced block ' +
+    '<br>, <details><summary> (shut unless the tag has "open"; a click on the title folds it); <!-- comments --> ' +
+    'are hidden and other raw HTML is shown as text. A fenced block ' +
     'with a language (pascal, sql, diff, xml, python, ...) is coloured in the IDE''s scheme. ' +
     'Images: a local path (relative to the project directory; png, jpg, gif, bmp, at most 8 MB) ' +
     'or a data:image/(png|jpeg|gif|bmp);base64 URI (at most 4 MB decoded; the way to show a ' +
