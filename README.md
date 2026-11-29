@@ -2,6 +2,10 @@
 
 An in-process MCP server for the [Lazarus IDE](https://www.lazarus-ide.org/). Installs as a standard Lazarus package and exposes 156 IDE tools over HTTP so any [MCP](https://modelcontextprotocol.io/)-capable AI assistant can read, edit, navigate, build, and inspect your project — without leaving the IDE.
 
+The server runs inside the IDE, so it sees the open project, the editor buffers (also unsaved text), the compiler and the debugger. It listens on `127.0.0.1` by default and needs a bearer token. It changes files only inside the open project ([docs/write-scope.md](docs/write-scope.md)) and sends nothing on its own ([docs/privacy.md](docs/privacy.md)).
+
+Any MCP client that supports Streamable HTTP can connect. Reported to work, as of 2026-11-28: Claude Code, OpenCode (v2.4.2) and ZCode (v0.17.3).
+
 > **Platform:** Windows and Linux. The whole test suite, the debugger tests
 > included, passes on the combinations below (FPC 3.2.2).
 >
@@ -14,9 +18,7 @@ An in-process MCP server for the [Lazarus IDE](https://www.lazarus-ide.org/). In
 > **Not supported:** Lazarus trunk (4.99). It is known not to compile: the editor and
 > project interfaces differ. Known differences on 5.0RC1: [#29](https://github.com/tnt4brain/lazarus-mcp-assistant/issues/29).
 >
-> macOS is not tested and not claimed: the plugin uses only LCL/IDE interfaces
-> (no Win32 API) and has macOS code for launching Claude Code in Terminal.app,
-> but it has never been compiled or run there.
+> macOS is not tested and not claimed.
 
 ---
 
@@ -48,10 +50,11 @@ and annotations: `readOnlyHint`, `destructiveHint` (only for changes that neithe
 | `debug_*` | Breakpoints, run and step, locals, evaluate, call stack, registers, attach |
 | `project_*` | Build, run, create and open projects, settings, files, search, todos |
 | `package_*` | Create, open, compile, install and edit packages and their dependencies |
-| `ide_*` | Ping, rebuild the IDE, messages, dialogs, tests, reports |
-| `git_*` | Status, diff, commit, branches, history, remotes, conflicts |
+| `ide_*` | Ping, rebuild the IDE, messages, dialogs, tests, reports; `ide_show_markdown` shows a Markdown report in an IDE tab (tables, code in the editor's colours, alerts, folding `<details>` blocks) |
+| `git_*` | Status, diff, blame, log, commit, branches, checkout, stash, tags, remotes (fetch, pull, push), merge, rebase, cherry-pick, squash, conflict resolution, archive, and `git_serve` (hands the repository to one test machine) |
 
-Files created or changed outside the IDE are seen at once. Some tools were renamed in 1.7.0; the old names work
+Edits go through the editor buffer, so Ctrl+Z takes them back. Files created or changed outside the IDE are seen at once.
+Calls that take long (builds, test runs, program runs, git calls to a remote) report progress and can be cancelled ([ADR-036](docs/adr/0036-progress-and-cancellation.md)); only Claude Code was observed to use this. Some tools were renamed in 1.7.0; the old names work
 through all of 1.x and are refused from 2.0 on: [docs/renamed-tools.md](docs/renamed-tools.md).
 
 ---
@@ -66,14 +69,25 @@ the opening of projects to folders you list. Details, and what the limits do not
 
 ---
 
+## Safety
+
+- One named token per client; **Revoke** cuts a client off at once ([ADR-021](docs/adr/0021-named-client-tokens.md)).
+- Limited mode narrows reads and the opening of projects to folders you list ([docs/write-scope.md](docs/write-scope.md)).
+- Installing a package needs your consent; the setting is off by default ([ADR-013](docs/adr/0013-user-consent-before-new-code.md)).
+- With several clients, the first one that drives the debugger owns the session; the others are refused until it ends or its lease expires ([docs/tools.md](docs/tools.md)).
+- A native dialog that blocks the IDE is answered through `ide_answer_dialog`; a consent dialog is never answered by a tool ([docs/tools.md](docs/tools.md)).
+- The tool-call log is off by default and holds no argument values ([ADR-022](docs/adr/0022-tool-call-log.md)).
+
+---
+
 ## Requirements
 
 - **Lazarus IDE** 4.6, 4.8 or 5.0RC1 (see the table at the top; trunk is not supported); macOS is not tested
 - **Free Pascal Compiler** 3.2.2 (bundled with Lazarus)
-- **Claude Code** (or any MCP client that supports Streamable HTTP transport)
+- **An MCP client** that supports Streamable HTTP (see the top of this page)
 
-Assistants reported to work, as of 2026-11-28: Claude Code, OpenCode (v2.4.2) and ZCode (v0.17.3). See
-[Another assistant, or none started by the IDE](#another-assistant-or-none-started-by-the-ide) for how to connect one.
+How to connect an assistant other than Claude Code:
+[Another assistant, or none started by the IDE](#another-assistant-or-none-started-by-the-ide).
 
 Package dependencies — all bundled with Lazarus: `SynEdit`, `IDEIntf`, `FCL`,
 `CodeTools`, and `jcfbase` (JEDI Code Format, for `code_format`). JCF's IDE
@@ -97,7 +111,7 @@ its settings.
    - Windows opens a new console. Linux opens the first terminal it finds: `x-terminal-emulator`, `gnome-terminal`, `konsole`, `xfce4-terminal` or `xterm`. macOS opens Terminal.app.
    - The MCP config file is written to a stable path in your system temp directory and reused on subsequent launches.
 
-2. Claude Code starts pre-configured with the server URL and bearer token. No manual `--mcp-config` flag needed for subsequent sessions — the config path is persisted in `mcpassistantoptions.xml`.
+2. The launcher hands Claude Code the server URL and bearer token through `--mcp-config`; the config path is persisted in `mcpassistantoptions.xml`.
 
 3. Tools are available as `mcp__lazarus-ide__<tool_name>` in Claude Code.
 
@@ -148,7 +162,7 @@ in the rebuilt IDE with the same token and port. The loop, why it survives a res
 
 ## Knowledge injection
 
-Every MCP client gets `docs/system-prompt.md` as the server's `instructions` in the `initialize` reply, which clients add to the model's context (Claude Code puts it into the system prompt), so Claude launched from the IDE needs no `--append-system-prompt`. This short text covers workflows, tool preferences and the rules Claude must follow (package-install consent, debugger exceptions, rebuild/reconnect). It leaves per-tool details to the tool descriptions.
+Every MCP client gets `docs/system-prompt.md` as the server's `instructions` in the `initialize` reply, which clients may add to the model's context (observed: Claude Code puts it into the system prompt). This short text covers workflows, tool preferences and the rules Claude must follow (package-install consent, debugger exceptions, rebuild/reconnect). It leaves per-tool details to the tool descriptions.
 
 The Lazarus/FPC reference covers LCL component packages, installation patterns and common gotchas, so Claude doesn't hallucinate package names or import paths. It is served on demand as the `lazarus-ide://reference` MCP resource, and the system prompt tells Claude to read it before answering such questions.
 
@@ -186,7 +200,7 @@ The design decisions are recorded as ADRs; [docs/adr/](docs/adr/README.md) lists
 
 ## Help wanted
 
-- **macOS builds.** The code for launching Claude Code in Terminal.app exists but has never been compiled or run on macOS. This waits for someone who has a Mac and wants to build and test it; contributions are welcome.
+- **macOS builds.** The plugin uses only LCL/IDE interfaces and has code for Terminal.app, but it has never been compiled or run on macOS. Contributions are welcome.
 
 ---
 
