@@ -102,6 +102,10 @@ and is installed; Report Manager already uses it as the fallback viewer for its 
   link, so the converter emits `a` only for `http`, `https` and `#anchor`. A click on an
   `http(s)` link reaches `OnHotClick` (the data provider's `CanHandle` is false for it); a
   `#` link is handled by the panel and scrolls.
+  One exception, for the text of a file shown from disk (`FileLinks`): a relative path to a
+  `.md` or `.markdown` file is a link too, and a click opens that file in the window. Not an
+  absolute path, a drive letter, a UNC name, a path with a space or a backslash, or any other
+  scheme. Text an assistant sends has no such links: a relative link in it stays plain text.
 - **Look.** Bootstrap 5 as far as IPro allows: its colours, 16 px under a block and 8 px under
   a heading (a `style` block; IPro reads tag selectors and whole pixels only), the UI font and
   a real monospace font, a 1.25 line height. IPro takes a table border's colour from the

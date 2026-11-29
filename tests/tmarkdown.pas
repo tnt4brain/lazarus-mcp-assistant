@@ -75,6 +75,7 @@ type
     procedure TestComments;
     procedure TestDetails;
     procedure TestDetailsToggle;
+    procedure TestFileLinks;
     procedure TestImageSize;
     procedure TestEmoji;
     procedure TestPalette;
@@ -924,6 +925,39 @@ begin
   finally
     C.Free;
     T.Free;
+  end;
+end;
+
+procedure TTestMarkdown.TestFileLinks;
+var
+  C : TMarkdownHtml;
+  R : string;
+begin
+  { text an assistant sends: a relative link stays plain text }
+  R := H('[a](docs/a.md)');
+  HasNot(R, '<a ');
+  Has(R, 'a');
+  { text of a file: a relative link to a Markdown file is a link }
+  C := TMarkdownHtml.Create;
+  try
+    C.FileLinks := True;
+    R := C.ToHtml('[a](docs/a.md) [b](../b.MD#part) [c](x/y.markdown) [d](docs/a%20b.md)');
+    Has(R, '<a href="docs/a.md">a</a>');
+    Has(R, '<a href="../b.MD#part">b</a>');
+    Has(R, '<a href="x/y.markdown">c</a>');
+    Has(R, '<a href="docs/a%20b.md">d</a>');
+    { not Markdown, absolute, a drive, a UNC name, a space, a URL scheme: text }
+    R := C.ToHtml('[1](LICENSE) [2](docs/t.txt) [3](/etc/x.md) [4](C:/x.md) [5](\\host\s\x.md) ' +
+                  '[6](a b.md) [7](file:///x.md) [8](javascript:x.md) [9](.md)');
+    HasNot(R, '<a ');
+    Has(R, '1');
+    Has(R, '9');
+    { the other links are as before }
+    R := C.ToHtml('[h](http://a.b/) [s](#sec)');
+    Has(R, 'href="http://a.b/"');
+    Has(R, 'href="#sec"');
+  finally
+    C.Free;
   end;
 end;
 

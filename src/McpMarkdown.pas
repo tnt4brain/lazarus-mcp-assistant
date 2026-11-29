@@ -72,6 +72,7 @@ type
     FWantIds : Boolean;        { the text has a table of contents or a "#anchor" link }
     FDetailsN : Integer;       { the number the next <details> block gets, in document order }
     FToggled  : TStrings;      { numbers of the blocks the reader has clicked (not owned) }
+    FFileLinks : Boolean;
     function NoteHeading(ALevel: Integer; const AHtml: string): string;
     function TocHtml: string;
     procedure CollectRefs(ALines: TStrings);
@@ -96,6 +97,10 @@ type
       document order, and its title is a link "mcp-details:N".  A number in Toggled shows the
       block the other way round: the viewer adds it on a click and renders again. }
     property Toggled: TStrings read FToggled write FToggled;
+    { True for the text of a file that is shown from disk: a relative link to a .md or .markdown
+      file is then a link (the viewer opens it in its window).  False, the default, for text an
+      assistant sends: such a link stays plain text, as ADR-024 has it. }
+    property FileLinks: Boolean read FFileLinks write FFileLinks;
   end;
 
 const
@@ -812,6 +817,25 @@ begin
   if not Result then Exit;
   for I := 2 to Length(AUrl) do
     if (AUrl[I] <= ' ') or (AUrl[I] in ['"', '<', '>', '#']) then Exit(False);
+end;
+
+{ A link to another Markdown file by a relative path: "docs/a.md", "../b.md#part".  Not an
+  absolute path, a drive letter, a UNC name or a URL; the viewer opens it in its own window. }
+function IsMdFileRef(const AUrl: string): Boolean;
+var
+  I, H : Integer;
+  P, Ext : string;
+begin
+  Result := False;
+  if (AUrl = '') or (Length(AUrl) > 512) or (MdUrlScheme(AUrl) <> '') then Exit;
+  if AUrl[1] in ['/', '\', '#'] then Exit;
+  if (Length(AUrl) >= 2) and (AUrl[2] = ':') then Exit;
+  for I := 1 to Length(AUrl) do
+    if (AUrl[I] <= ' ') or (AUrl[I] in ['"', '<', '>', '\']) then Exit;
+  H := Pos('#', AUrl);
+  if H > 0 then P := Copy(AUrl, 1, H - 1) else P := AUrl;
+  Ext := LowerCase(ExtractFileExt(P));
+  Result := (Ext = '.md') or (Ext = '.markdown');
 end;
 
 { GitLab's table of contents: "[[_TOC_]]" or "[TOC]" alone on a line }
@@ -1621,7 +1645,7 @@ begin
               if ParseLinkAt(S, I, Text, Url, Title, NextP) or
                  RefLinkAt(S, I, Text, Url, Title, NextP) then
               begin
-                if IsSafeHttp(Url) or IsAnchorRef(Url) then
+                if IsSafeHttp(Url) or IsAnchorRef(Url) or (FFileLinks and IsMdFileRef(Url)) then
                 begin
                   B.Append('<a href="' + MdEscape(Url) + '"');
                   if Title <> '' then B.Append(' title="' + MdEscape(Title) + '"');

@@ -22,8 +22,9 @@ const
 { Show a document: in the tab ATab when there is one, else in a new tab (the oldest tab is
   dropped past MCP_MD_MAX_TABS).  ABaseDir resolves relative image paths.  The window is shown
   without taking the focus. }
+{ AFile <> '': the text is that file's, so a link to another .md file next to it is live. }
 function McpMarkdownShow(const AMarkdown, ATitle, ATab, ABaseDir: string;
-  out ATabId, AError: string): Boolean;
+  out ATabId, AError: string; const AFile: string = ''): Boolean;
 
 { Show a Markdown file (the user's View command): a tab per file, so opening it again
   refreshes that tab.  AText <> '' is used instead of the file's content (an editor buffer
@@ -711,6 +712,7 @@ begin
   C := TMarkdownHtml.Create;
   try
     C.Toggled := FToggled;
+    C.FileLinks := FFile <> '';       { links to other .md files of a file's folder are live }
     Html := C.ToHtml(AMarkdown, FImages);
   finally
     C.Free;
@@ -1056,7 +1058,7 @@ begin
 end;
 
 function McpMarkdownShow(const AMarkdown, ATitle, ATab, ABaseDir: string;
-  out ATabId, AError: string): Boolean;
+  out ATabId, AError: string; const AFile: string): Boolean;
 var
   Tab : TMdTab;
   Title : string;
@@ -1080,6 +1082,7 @@ begin
     if Title = '' then Title := 'Document';
     Tab.Caption := Title;
     Tab.FBaseDir := ABaseDir;
+    if AFile <> '' then Tab.FFile := AFile;     { before the first render: it decides on links }
     Tab.FToggled.Clear;          { a new text: its blocks start as their tags say }
     Tab.SetDocument(AMarkdown);
     GForm.Pages.ActivePage := Tab;
@@ -1157,7 +1160,7 @@ begin
     if Assigned(Tab) then Reuse := Tab.Id;
   end;
   if not McpMarkdownShow(Text, ExtractFileName(AFile), Reuse, ExtractFilePath(AFile),
-                         TabId, Err) then
+                         TabId, Err, AFile) then
   begin
     AError := Err; Exit;
   end;
