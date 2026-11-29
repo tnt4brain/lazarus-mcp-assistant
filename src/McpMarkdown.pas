@@ -70,6 +70,8 @@ type
     FHeads  : TStringList;     { top-level headings: 'level' #2 'id' #2 'html', for [[_TOC_]] }
     FSlugs  : TStringList;     { the ids given to headings }
     FWantIds : Boolean;        { the text has a table of contents or a "#anchor" link }
+    FDetailsN : Integer;       { the number the next <details> block gets, in document order }
+    FToggled  : TStrings;      { numbers of the blocks the reader has clicked (not owned) }
     function NoteHeading(ALevel: Integer; const AHtml: string): string;
     function TocHtml: string;
     procedure CollectRefs(ALines: TStrings);
@@ -85,11 +87,19 @@ type
     function TableHtml(ALines: TStrings; var I: Integer): string;
     function ListHtml(ALines: TStrings; var I: Integer): string;
     function QuoteHtml(ALines: TStrings; var I: Integer): string;
+    function DetailsHtml(ALines: TStrings; var I: Integer): string;
   public
     { Items of AImages (when given) are 'type:base64', type is png, jpeg, gif or bmp; the
       index of an item is the N of the matching mcp-img:N in the HTML. }
     function ToHtml(const AMarkdown: string; AImages: TStrings = nil): string;
+    { A <details> block is shut unless its tag says "open"; each one has a number, counted in
+      document order, and its title is a link "mcp-details:N".  A number in Toggled shows the
+      block the other way round: the viewer adds it on a click and renders again. }
+    property Toggled: TStrings read FToggled write FToggled;
   end;
+
+const
+  MD_DETAILS_LINK = 'mcp-details:';
 
 function MdEscape(const S: string): string;
 function MdUrlScheme(const AUrl: string): string;
@@ -449,6 +459,91 @@ begin
             IsSeparatorRow(ALines[I + 1]);
 end;
 
+function LowerAscii(const S: string): string;
+var
+  I : Integer;
+begin
+  Result := S;
+  for I := 1 to Length(Result) do
+    if Result[I] in ['A'..'Z'] then Inc(Result[I], 32);
+end;
+
+{ A line that opens a <details> block: "<details>" or "<details open>" at the start of the line }
+function IsDetailsStart(const S: string): Boolean;
+var
+  T : string;
+begin
+  Result := False;
+  if LeadingSpaces(S) > 3 then Exit;
+  T := LowerAscii(Copy(TrimLeft(S), 1, 9));
+  Result := (Copy(T, 1, 8) = '<details') and ((Length(T) = 8) or (T[9] in [' ', '>', '/']));
+end;
+
+{ Counts the <details> and </details> tags of a line into ADepth.  Result is 0, or the 1-based
+  position after the closing tag that brought ADepth to 0. }
+function ScanDetails(const S: string; var ADepth: Integer): Integer;
+var
+  Low : string;
+  P, E : Integer;
+begin
+  Result := 0;
+  Low := LowerAscii(S);
+  P := 1;
+  while P <= Length(Low) do
+  begin
+    if Low[P] = '<' then
+    begin
+      if Copy(Low, P, 9) = '</details' then
+      begin
+        E := PosEx('>', Low, P);
+        if E = 0 then Exit;
+        Dec(ADepth);
+        if ADepth <= 0 then Exit(E + 1);
+        P := E;
+      end
+      else if (Copy(Low, P, 8) = '<details') and
+              ((P + 8 > Length(Low)) or (Low[P + 8] in [' ', '>', '/'])) then
+        Inc(ADepth);
+    end;
+    Inc(P);
+  end;
+end;
+
+{ The <details> blocks that start in ALines, fenced code left out }
+function CountDetails(ALines: TStrings): Integer;
+var
+  I, P, FLen : Integer;
+  FCh : Char;
+  InFence : Boolean;
+  Low : string;
+begin
+  Result := 0;
+  InFence := False;
+  FCh := '`';
+  FLen := 3;
+  for I := 0 to ALines.Count - 1 do
+  begin
+    if InFence then
+    begin
+      if IsFenceEnd(ALines[I], FCh, FLen) then InFence := False;
+    end
+    else if IsFenceStart(ALines[I], FCh, FLen) then
+      InFence := True
+    else
+    begin
+      Low := LowerAscii(ALines[I]);
+      P := 1;
+      while P <= Length(Low) - 7 do
+      begin
+        if (Copy(Low, P, 8) = '<details') and
+           ((P + 8 > Length(Low)) or (Low[P + 8] in [' ', '>', '/'])) then
+          Inc(Result);
+        Inc(P);
+      end;
+    end;
+  end;
+end;
+
 { Anything that ends a paragraph }
 function StartsBlock(ALines: TStrings; I: Integer): Boolean;
 var
@@ -458,7 +553,8 @@ var
   O : Boolean;
 begin
   Result := IsFenceStart(ALines[I], Ch, Len) or IsHeading(ALines[I], Lv, T) or
-            IsHr(ALines[I]) or IsQuote(ALines[I]) or IsTableStart(ALines, I);
+            IsHr(ALines[I]) or IsQuote(ALines[I]) or IsTableStart(ALines, I) or
+            IsDetailsStart(ALines[I]);
   if Result then Exit;
   if ListMarker(ALines[I], A, B, O, N) and (not O or (N = 1)) and
      (Trim(ALines[I]) <> '') then
@@ -1931,6 +2027,117 @@ begin
   end;
 end;
 
+{ <details><summary>Title</summary> text </details>.  Shut: only the title, a link "[+] Title".
+  Open ("open" in the tag, or clicked): "[-] Title", then the text behind a stripe.  Blocks nest;
+  one that is not closed runs to the end.  The text of a shut block is not converted. }
+function TMarkdownHtml.DetailsHtml(ALines: TStrings; var I: Integer): string;
+var
+  J, Depth, E, K, FLen, S1, S2, N : Integer;
+  FCh : Char;
+  InFence, IsOpen : Boolean;
+  Raw, Tail, T, Head, Link, Mark : string;
+  Inner : TStringList;
+begin
+  Depth := 0;
+  InFence := False;
+  FCh := '`';
+  FLen := 3;
+  E := 0;
+  J := I;
+  while J < ALines.Count do
+  begin
+    if InFence then
+    begin
+      if IsFenceEnd(ALines[J], FCh, FLen) then InFence := False;
+    end
+    else if IsFenceStart(ALines[J], FCh, FLen) then
+      InFence := True
+    else
+    begin
+      E := ScanDetails(ALines[J], Depth);
+      if E > 0 then Break;
+    end;
+    Inc(J);
+  end;
+  Tail := '';
+  if E > 0 then
+  begin
+    { the text of the last line before its closing tag }
+    T := Copy(ALines[J], 1, E - 1);
+    Tail := Copy(ALines[J], E, MaxInt);
+    Raw := '';
+    for K := I to J - 1 do Raw := Raw + ALines[K] + #10;
+    T := Copy(T, 1, LastDelimiter('<', T) - 1);
+    Raw := Raw + T;
+  end
+  else
+  begin
+    J := ALines.Count - 1;
+    Raw := '';
+    for K := I to J do Raw := Raw + ALines[K] + #10;
+  end;
+  { drop the opening tag; "open" in it shows the block at first }
+  K := Pos('>', Raw);
+  if K = 0 then
+  begin
+    T := '';
+    Raw := '';
+  end
+  else
+  begin
+    T := LowerAscii(Copy(Raw, 1, K));
+    Raw := Copy(Raw, K + 1, MaxInt);
+  end;
+  IsOpen := (Pos(' open', T) > 0) or (Pos(#10'open', T) > 0);
+  N := FDetailsN;
+  Inc(FDetailsN);
+  if Assigned(FToggled) and (FToggled.IndexOf(IntToStr(N)) >= 0) then IsOpen := not IsOpen;
+  Head := '';
+  T := TrimLeft(Raw);
+  if LowerAscii(Copy(T, 1, 8)) = '<summary' then
+  begin
+    S1 := Pos('>', T);
+    S2 := Pos('</summary>', LowerAscii(T));
+    if (S1 > 0) and (S2 > S1) then
+    begin
+      Head := Copy(T, S1 + 1, S2 - S1 - 1);
+      Raw := Copy(T, S2 + 10, MaxInt);
+    end;
+  end;
+  Head := Trim(StringReplace(Head, #10, ' ', [rfReplaceAll]));
+  if Head = '' then Head := 'Details' else Head := StripLinks(Inline(Head));
+  if Trim(Tail) <> '' then
+  begin
+    ALines[J] := Tail;
+    I := J;
+  end
+  else
+    I := J + 1;
+  { the title is the link that opens and shuts the block }
+  if IsOpen then Mark := '[-] ' else Mark := '[+] ';
+  Link := '<a href="' + MD_DETAILS_LINK + IntToStr(N) + '"><strong>' + Mark + Head + '</strong></a>';
+  Inner := TStringList.Create;
+  Inc(FDepth);
+  try
+    Inner.StrictDelimiter := True;
+    Inner.LineBreak := #10;
+    Inner.Text := Raw;
+    if not IsOpen then
+    begin
+      { the blocks inside keep their numbers, so a click does not move the numbers of later ones }
+      Inc(FDetailsN, CountDetails(Inner));
+      Exit('<p>' + Link + '</p>');
+    end;
+    Result := Link + '<br>' +
+              '<table border="0" cellpadding="0" cellspacing="0"><tr>' +
+              '<td width="5" bgcolor="' + MdPalette.Border + '">&nbsp;</td>' +
+              '<td width="12">&nbsp;</td><td>' + Blocks(Inner, False) + '</td></tr></table>';
+  finally
+    Dec(FDepth);
+    Inner.Free;
+  end;
+end;
+
 function TMarkdownHtml.ListHtml(ALines: TStrings; var I: Integer): string;
 var
   B : TStringBuilder;
@@ -2071,6 +2278,11 @@ begin
         Inc(I);
         PrevPara := False;
       end
+      else if IsDetailsStart(L) then
+      begin
+        B.Append(DetailsHtml(ALines, I)).Append(#10);
+        PrevPara := False;
+      end
       else if IsHeading(L, Lv, T) then
       begin
         HText := Inline(T);
@@ -2199,6 +2411,7 @@ var
 begin
   FImages := AImages;
   FDepth := 0;
+  FDetailsN := 0;
   if Assigned(FImages) then FImages.Clear;
   S := StringReplace(AMarkdown, HardBreak, '', [rfReplaceAll]);
   S := StringReplace(S, TocMark, '', [rfReplaceAll]);

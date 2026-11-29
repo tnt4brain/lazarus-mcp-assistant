@@ -73,6 +73,8 @@ type
     procedure TestToc;
     procedure TestHeadingAnchors;
     procedure TestComments;
+    procedure TestDetails;
+    procedure TestDetailsToggle;
     procedure TestImageSize;
     procedure TestEmoji;
     procedure TestPalette;
@@ -832,6 +834,97 @@ begin
   HasNot(H('[x](#a"b)'), '<a href="#a');
   { non-ASCII text keeps its letters }
   Has(H('[TOC]' + #10#10 + '# Привет мир'), 'id="Привет-мир"');
+end;
+
+procedure TTestMarkdown.TestDetails;
+var
+  R : string;
+begin
+  { shut unless the tag says "open": only the title, as a link }
+  R := H('before' + #10 + '<details>' + #10 + '<summary>The **title**</summary>' + #10#10 +
+         'Body *text*.' + #10#10 + '</details>' + #10 + 'after');
+  Has(R, '<a href="mcp-details:0"><strong>[+] The <strong>title</strong></strong></a>');
+  HasNot(R, 'Body');
+  HasNot(R, '&lt;details');
+  HasNot(R, '&lt;summary');
+  HasNot(R, '&lt;/details');
+  Has(R, 'before');
+  Has(R, 'after');
+  { open: "[-]", the text behind a stripe }
+  R := H('<details open>' + #10 + '<summary>The title</summary>' + #10#10 + 'Body *text*.' + #10#10 + '</details>');
+  Has(R, '<a href="mcp-details:0"><strong>[-] The title</strong></a>');
+  Has(R, '<p>Body <em>text</em>.</p>');
+  Has(R, '<td width="5" bgcolor="#DEE2E6">');
+  { everything on one line, with capitals }
+  R := H('<DETAILS OPEN><Summary>One</Summary>text</DETAILS>');
+  Has(R, '[-] One');
+  Has(R, 'text');
+  HasNot(R, '&lt;');
+  { no summary: a title is made up }
+  Has(H('<details>' + #10#10 + 'x' + #10#10 + '</details>'), '[+] Details');
+  { nested, both open }
+  R := H('<details open><summary>Outer</summary>' + #10#10 + '<details open><summary>Inner</summary>' +
+         #10#10 + 'deep' + #10#10 + '</details>' + #10#10 + 'tail' + #10#10 + '</details>' + #10#10 + 'out');
+  Has(R, 'mcp-details:0');
+  Has(R, 'mcp-details:1');
+  Has(R, 'deep');
+  Has(R, 'tail');
+  HasNot(R, '&lt;');
+  Has(R, '<p>out</p>');
+  { not closed: up to the end }
+  R := H('<details open><summary>Open</summary>' + #10#10 + 'rest');
+  Has(R, 'rest');
+  HasNot(R, '&lt;');
+  { a closing tag inside fenced code does not close the block }
+  R := H('<details open><summary>S</summary>' + #10#10 + '```' + #10 + '</details>' + #10 + '```' + #10#10 +
+         'still in' + #10#10 + '</details>');
+  Has(R, 'still in');
+  { the text is untrusted: raw HTML in the title stays escaped }
+  R := H('<details><summary><img src=x onerror=y></summary>' + #10#10 + 'b' + #10#10 + '</details>');
+  HasNot(R, '<img');
+  { a link in the title is not a second link inside the first }
+  R := H('<details><summary>[x](http://a.b/)</summary>' + #10#10 + 'b' + #10#10 + '</details>');
+  HasNot(R, 'http://a.b');
+  { a tag that only starts like it is plain text }
+  Has(H('<detailsx>'), '&lt;detailsx&gt;');
+end;
+
+procedure TTestMarkdown.TestDetailsToggle;
+var
+  C : TMarkdownHtml;
+  T : TStringList;
+  Md, R : string;
+begin
+  Md := '<details><summary>A</summary>' + #10#10 + 'inside A' + #10#10 +
+        '<details><summary>B</summary>' + #10#10 + 'inside B' + #10#10 + '</details>' + #10#10 +
+        '</details>' + #10#10 + '<details open><summary>C</summary>' + #10#10 + 'inside C' + #10#10 + '</details>';
+  T := TStringList.Create;
+  C := TMarkdownHtml.Create;
+  try
+    C.Toggled := T;
+    { A is shut, C is open; C is number 2 although B is inside the shut A }
+    R := C.ToHtml(Md);
+    Has(R, '[+] A');
+    HasNot(R, 'inside A');
+    Has(R, 'href="mcp-details:2"><strong>[-] C');
+    Has(R, 'inside C');
+    { a click on A opens it: B is shut, C keeps its number }
+    T.Add('0');
+    R := C.ToHtml(Md);
+    Has(R, '[-] A');
+    Has(R, 'inside A');
+    Has(R, 'href="mcp-details:1"><strong>[+] B');
+    HasNot(R, 'inside B');
+    Has(R, 'href="mcp-details:2"><strong>[-] C');
+    { a click on C shuts it }
+    T.Add('2');
+    R := C.ToHtml(Md);
+    Has(R, '[+] C');
+    HasNot(R, 'inside C');
+  finally
+    C.Free;
+    T.Free;
+  end;
 end;
 
 procedure TTestMarkdown.TestComments;

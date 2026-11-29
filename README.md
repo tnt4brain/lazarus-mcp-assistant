@@ -72,6 +72,9 @@ the opening of projects to folders you list. Details, and what the limits do not
 - **Free Pascal Compiler** 3.2.2 (bundled with Lazarus)
 - **Claude Code** (or any MCP client that supports Streamable HTTP transport)
 
+Assistants reported to work, as of 2026-11-28: Claude Code, OpenCode (v2.4.2) and ZCode (v0.17.3). See
+[Another assistant, or none started by the IDE](#another-assistant-or-none-started-by-the-ide) for how to connect one.
+
 Package dependencies — all bundled with Lazarus: `SynEdit`, `IDEIntf`, `FCL`,
 `CodeTools`, and `jcfbase` (JEDI Code Format, for `code_format`). JCF's IDE
 plugin, `jcfidelazarus`, is optional; when it is installed, `code_format` uses
