@@ -228,6 +228,7 @@ type
     procedure ReadPollPaths;
     procedure DoStopDebugger;
     procedure DoRebuild;
+    procedure CheckServerConsent;
   end;
 
 var
@@ -262,6 +263,19 @@ end;
 procedure TBuildSyncHelper.CheckConsent;
 begin
   ConsentOk := McpConfirmPackageInstall(LpkPath, ToolName, ConsentMsg);
+end;
+
+{ Main thread: the user switched "start the server when the IDE starts" off, and this call
+  restarts the IDE: the server will not come back, and the assistant that asked cannot see the
+  result.  The user decides (no setting skips this). }
+procedure TBuildSyncHelper.CheckServerConsent;
+begin
+  ConsentOk := McpConfirmGitRemote(ToolName,
+    'rebuild the IDE and leave the MCP server off after the restart', 'Rebuild anyway', '',
+    'The IDE will restart for this rebuild. Your setting "Start the server when the IDE ' +
+    'starts" is off, so the MCP server will not be running afterwards: the assistant cannot ' +
+    'reach the IDE or check the result until you start the server yourself (Tools > MCP ' +
+    'Assistant > Start MCP Server).' + LineEnding, ConsentMsg);
 end;
 
 { Main thread: does the package to uninstall exist? }
@@ -657,6 +671,7 @@ var
   Waited  : Integer;
   LpkPath : string;
   UninstallName : string;
+  ServerStaysOff : Boolean;
 begin
   Result := False;
   if (Name <> 'ide_rebuild') and (Name <> 'package_install') and
@@ -802,6 +817,20 @@ begin
     Exit;
   end;
 
+  { The server will not come back when the user turned its start with the IDE off: ask. }
+  ServerStaysOff := Assigned(McpSettings) and not McpSettings.AutoStartServer;
+  if ServerStaysOff then
+  begin
+    TThread.Synchronize(nil, @GBuildHelper.CheckServerConsent);
+    if not GBuildHelper.ConsentOk then
+    begin
+      Ctx.Error  := True;
+      Ctx.Result := '{"status":"not_started","message":"Nothing was changed. ' +
+        StringReplace(GBuildHelper.ConsentMsg, '"', '''', [rfReplaceAll]) + '"}';
+      Exit;
+    end;
+  end;
+
   { Phase 2 — main thread is free; read IDE paths. }
   TThread.Synchronize(nil, @GBuildHelper.ReadPollPaths);
 
@@ -809,10 +838,18 @@ begin
   Obj := TJSONObject.Create;
   try
     Obj.Add('status',  'rebuilding');
-    Obj.Add('message', 'IDE is rebuilding and will restart. Poll with the ' +
-                       'command in poll_command until it succeeds.');
-    if GBuildHelper.PollCmd <> '' then
-      Obj.Add('poll_command', GBuildHelper.PollCmd);
+    if ServerStaysOff then
+      Obj.Add('message', 'IDE is rebuilding and will restart. The MCP server will NOT be ' +
+                         'running afterwards (the user turned its start with the IDE off and ' +
+                         'allowed this): there is nothing to poll. Tell the user to start it from ' +
+                         'Tools > MCP Assistant > Start MCP Server.')
+    else
+    begin
+      Obj.Add('message', 'IDE is rebuilding and will restart. Poll with the ' +
+                         'command in poll_command until it succeeds.');
+      if GBuildHelper.PollCmd <> '' then
+        Obj.Add('poll_command', GBuildHelper.PollCmd);
+    end;
     Ctx.Result          := Obj.AsJSON;
   finally
     Obj.Free;
@@ -876,7 +913,9 @@ begin
     'first. To install a package, use package_install. Refused, with nothing changed, while ' +
     'an editor or a package has unsaved changes (save_unsaved) or the package does not compile ' +
     '(skip_compile); ' +
-    'a failed build leaves the IDE running with the errors as the answer.',
+    'a failed build leaves the IDE running with the errors as the answer. If the user switched ' +
+    '"Start the server when the IDE starts" off, they are asked first, because the server will ' +
+    'not be back after the restart.',
     SCHEMA_REBUILD_IDE, MCP_ANN_DEST));
   Tools.Add(MakeTool('ide_run_tests',
     'Compile and run an FPCUnit test project; returns pass/fail counts, per-test ' +
