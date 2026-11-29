@@ -73,6 +73,7 @@ type
     FDetailsN : Integer;       { the number the next <details> block gets, in document order }
     FToggled  : TStrings;      { numbers of the blocks the reader has clicked (not owned) }
     FFileLinks : Boolean;
+    FHeadingScale : Integer;
     function NoteHeading(ALevel: Integer; const AHtml: string): string;
     function TocHtml: string;
     procedure CollectRefs(ALines: TStrings);
@@ -101,6 +102,9 @@ type
       file is then a link (the viewer opens it in its window).  False, the default, for text an
       assistant sends: such a link stays plain text, as ADR-024 has it. }
     property FileLinks: Boolean read FFileLinks write FFileLinks;
+    { Percent of the headings' own sizes (IPro gives h1..h6 fixed sizes and ignores the panel's
+      font size, so a zoom would leave them alone).  0 or 100: IPro's sizes. }
+    property HeadingScale: Integer read FHeadingScale write FHeadingScale;
   end;
 
 const
@@ -139,9 +143,20 @@ end;
 
 { IPro reads tag selectors and whole-pixel margins: Bootstrap's 1rem under a block, half
   that under a heading }
-function MdStyle: string;
+function MdStyle(AHeadingScale: Integer): string;
+const
+  { the sizes IPro gives h1..h6 (iphtmltypes.FONTSIZESVALUESARRAY, in points) }
+  HEADING_PT : array[1..6] of Integer = (24, 18, 14, 12, 10, 8);
+var
+  L : Integer;
+  Sizes : string;
 begin
-  Result :=
+  Sizes := '';
+  if (AHeadingScale > 0) and (AHeadingScale <> 100) then
+    for L := 1 to 6 do
+      Sizes := Sizes + 'h' + IntToStr(L) + '{font-size:' +
+               IntToStr(HEADING_PT[L] * AHeadingScale div 100) + 'pt}';
+  Result := Sizes +
     'h1,h2,h3,h4,h5,h6{margin-top:0px;margin-bottom:8px}' +
     'p{margin-top:0px;margin-bottom:16px}' +
     'ul{margin-top:0px;margin-bottom:16px}' +
@@ -2463,7 +2478,7 @@ begin
     Body := Blocks(Lines, False);
     if Pos(TocMark, Body) > 0 then
       Body := StringReplace(Body, TocMark, TocHtml, [rfReplaceAll]);
-    Result := '<html><head><style type="text/css">' + MdStyle + '</style></head>' + MdBodyTag + #10 +
+    Result := '<html><head><style type="text/css">' + MdStyle(FHeadingScale) + '</style></head>' + MdBodyTag + #10 +
               Body + NotesHtml + '</body></html>';
   finally
     FreeAndNil(FSlugs);

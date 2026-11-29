@@ -4,7 +4,7 @@ An in-process MCP server for the [Lazarus IDE](https://www.lazarus-ide.org/). In
 
 The server runs inside the IDE, so it sees the open project, the editor buffers (also unsaved text), the compiler and the debugger. It listens on `127.0.0.1` by default and needs a bearer token. It changes files only inside the open project ([docs/write-scope.md](docs/write-scope.md)) and sends nothing on its own ([docs/privacy.md](docs/privacy.md)).
 
-Any MCP client that supports Streamable HTTP can connect. Reported to work, as of 2026-11-28: Claude Code, OpenCode (v2.4.2) and ZCode (v0.17.3).
+Any MCP client that supports Streamable HTTP can connect. Reported to work, as of 2026-11-28: Claude Code, OpenCode (v2.4.2, [#39](https://github.com/tnt4brain/lazarus-mcp-assistant/issues/39)) and ZCode (v0.17.3, [#20](https://github.com/tnt4brain/lazarus-mcp-assistant/issues/20)).
 
 > **Platform:** Windows and Linux. The whole test suite, the debugger tests
 > included, passes on the combinations below (FPC 3.2.2).

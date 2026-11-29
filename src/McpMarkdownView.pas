@@ -111,7 +111,7 @@ type
     procedure HookWheel(AControl: TWinControl);
     procedure WheelZoom(Sender: TObject; Shift: TShiftState; WheelDelta: Integer;
       MousePos: TPoint; var Handled: Boolean);
-    procedure RestoreScroll(Data: PtrInt);
+    procedure RenderKeeping(const AText: string; AY: Integer);
     procedure ToggleDetails(Data: PtrInt);
     procedure ApplyColors;
     function  LoadImage(const AUrl: string; out AWhy: string): TPicture;
@@ -655,9 +655,7 @@ begin
     McpSettings.MarkdownZoom := New - MdBaseSize;  { the next tab, and the next IDE start }
     McpSettings.SaveSettings;
   end;
-  SetDocument(FText);
-  FPanel.VScrollPos := Y;
-  Application.QueueAsyncCall(@RestoreScroll, Y);
+  RenderKeeping(FText, Y);
 end;
 {$POP}
 
@@ -713,6 +711,8 @@ begin
   try
     C.Toggled := FToggled;
     C.FileLinks := FFile <> '';       { links to other .md files of a file's folder are live }
+    { IPro sizes headings by itself; follow the zoom (the sizes stay as they were at the base size) }
+    if MdBaseSize > 0 then C.HeadingScale := FPanel.DefaultFontSize * 100 div MdBaseSize;
     Html := C.ToHtml(AMarkdown, FImages);
   finally
     C.Free;
@@ -741,21 +741,13 @@ begin
   end;
 end;
 
-procedure TMdTab.RestoreScroll(Data: PtrInt);
-begin
-  FPanel.VScrollPos := Data;
-end;
-
-{ A click on the title of <details> block N: render again with that block the other way round,
-  where the reader was. }
-procedure TMdTab.ToggleDetails(Data: PtrInt);
+{ Render AText again with the page scrolled to AY (a details click, a zoom, a changed file). }
+procedure TMdTab.RenderKeeping(const AText: string; AY: Integer);
 var
-  Y, K : Integer;
+  Y : Integer;
   Locked : Boolean;
 begin
-  K := FToggled.IndexOf(IntToStr(Data));
-  if K >= 0 then FToggled.Delete(K) else FToggled.Add(IntToStr(Data));
-  Y := FPanel.VScrollPos;
+  Y := AY;
   { IPro lays a page out when it first paints it, and a scroll position beyond the (still empty)
     range is cut to 0.  Windows: hold the screen, paint once to have the page laid out, set the
     position, let go: the reader sees no jump.  Elsewhere the timer below sets it again. }
@@ -764,7 +756,7 @@ begin
   Locked := FPanel.HandleAllocated and LockWindowUpdate(FPanel.Handle);
   {$ENDIF}
   try
-    SetDocument(FText);
+    SetDocument(AText);
     if Locked then
       RedrawWindow(FPanel.Handle, nil, 0, RDW_INVALIDATE or RDW_UPDATENOW or RDW_ALLCHILDREN);
     FPanel.VScrollPos := Y;
@@ -783,6 +775,17 @@ begin
   FScrollTimer.Enabled := True;
 end;
 
+{ A click on the title of <details> block N: render again with that block the other way round,
+  where the reader was. }
+procedure TMdTab.ToggleDetails(Data: PtrInt);
+var
+  K : Integer;
+begin
+  K := FToggled.IndexOf(IntToStr(Data));
+  if K >= 0 then FToggled.Delete(K) else FToggled.Add(IntToStr(Data));
+  RenderKeeping(FText, FPanel.VScrollPos);
+end;
+
 procedure TMdTab.ScrollTick(Sender: TObject);
 begin
   FPanel.VScrollPos := FScrollY;
@@ -792,17 +795,11 @@ begin
     FScrollTimer.Enabled := False;
 end;
 
-{ The file changed: show the new text where the reader was (the layout of a new page
-  is built after SetHtmlFromStr returns, so the position is set again once it is). }
+{ The file changed: show the new text where the reader was. }
 procedure TMdTab.Follow(const AText: string);
-var
-  Y : Integer;
 begin
   FSource := NormalizedText(AText);
-  Y := FPanel.VScrollPos;
-  SetDocument(FSource);
-  FPanel.VScrollPos := Y;
-  Application.QueueAsyncCall(@RestoreScroll, Y);
+  RenderKeeping(FSource, FPanel.VScrollPos);
 end;
 
 function TMdTab.FileEditor: TSourceEditorInterface;

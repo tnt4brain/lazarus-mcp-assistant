@@ -76,6 +76,7 @@ type
     procedure TestDetails;
     procedure TestDetailsToggle;
     procedure TestFileLinks;
+    procedure TestHeadingScale;
     procedure TestImageSize;
     procedure TestEmoji;
     procedure TestPalette;
@@ -925,6 +926,29 @@ begin
   finally
     C.Free;
     T.Free;
+  end;
+end;
+
+procedure TTestMarkdown.TestHeadingScale;
+var
+  C : TMarkdownHtml;
+  R : string;
+begin
+  { by default IPro's own heading sizes: no font-size rule }
+  HasNot(H('# T'), 'font-size');
+  C := TMarkdownHtml.Create;
+  try
+    C.HeadingScale := 100;
+    HasNot(C.ToHtml('# T'), 'font-size');
+    C.HeadingScale := 150;
+    R := C.ToHtml('# T');
+    Has(R, 'h1{font-size:36pt}');
+    Has(R, 'h4{font-size:18pt}');
+    Has(R, 'h6{font-size:12pt}');
+    C.HeadingScale := 50;
+    Has(C.ToHtml('# T'), 'h2{font-size:9pt}');
+  finally
+    C.Free;
   end;
 end;
 
