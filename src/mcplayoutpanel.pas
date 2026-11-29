@@ -257,7 +257,9 @@ procedure TMcpAutoStarter.Run(Data: PtrInt);
 begin
   try
     McpEnsureDebugGuard;  { DebugBoss exists once the message loop runs }
-    if (McpSettings.ServerToken <> '') and not IsServerRunning then
+    { off in the options: the server waits for Tools > MCP Assistant > Start MCP Server }
+    if McpSettings.AutoStartServer and (McpSettings.ServerToken <> '') and
+       not IsServerRunning then
       InitializeMcpServer;
   except
     on E: Exception do

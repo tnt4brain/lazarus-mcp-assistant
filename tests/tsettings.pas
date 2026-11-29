@@ -58,6 +58,7 @@ begin
     CheckEquals('127.0.0.1', S.ListenAddress, 'listens on the loopback by default');
     CheckEquals('ask', S.ReviewPolicy, 'a changed file with unsaved edits asks by default');
     CheckEquals(0, S.MarkdownZoom, 'the Markdown view starts at its default size');
+    CheckTrue(S.AutoStartServer, 'the server starts with the IDE by default');
   finally
     S.Free;
   end;
@@ -84,6 +85,7 @@ begin
     S.ListenAddress       := '192.168.1.5';
     S.ReviewPolicy        := 'disk';
     S.MarkdownZoom        := -3;
+    S.AutoStartServer     := False;
     S.SaveSettings;
   finally
     S.Free;
@@ -107,6 +109,7 @@ begin
     CheckEquals('192.168.1.5', S.ListenAddress);
     CheckEquals('disk', S.ReviewPolicy);
     CheckEquals(-3, S.MarkdownZoom, 'a zoom below the default survives too');
+    CheckFalse(S.AutoStartServer, 'the choice not to start with the IDE survives');
   finally
     S.Free;
   end;
@@ -135,6 +138,7 @@ begin
       CheckEquals('/bin/claude', S.ClaudePath);
       CheckEquals(MCP_DEFAULT_CONFIG_ARGS, S.ConfigArgs,
         'a file from before the setting existed keeps Claude Code''s arguments');
+      CheckTrue(S.AutoStartServer, 'a file from before the setting existed still starts the server');
       S.SaveSettings;
     finally
       S.Free;

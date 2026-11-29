@@ -41,6 +41,7 @@ type
     FReviewGroup     : TGroupBox;
     FReviewPolicy    : TComboBox;  { ask, editor wins, disk wins (ADR-025) }
     FServerGroup     : TGroupBox;
+    FAutoStart       : TCheckBox;  { start the server with the IDE }
     FListen          : TEdit;
     FListenNote      : TLabel;
     FFileLabel       : TLabel;
@@ -218,6 +219,10 @@ begin
   Place(FReviewPolicy, FReviewGroup);
 
   FServerGroup := AddGroup('Server');
+  FAutoStart := TCheckBox.Create(Self);
+  FAutoStart.Caption := 'Start the server when the IDE starts (off: use Tools > MCP Assistant > ' +
+                        'Start MCP Server; applied at the next IDE start)';
+  Place(FAutoStart, FServerGroup, 2);
   AddLabel(FServerGroup, 'Listen on this IPv4 address (127.0.0.1: this machine only; ' +
                          '0.0.0.0: every interface):');
   FListen := TEdit.Create(Self);
@@ -433,6 +438,7 @@ begin
   else
     FReviewPolicy.ItemIndex := 0;
   end;
+  FAutoStart.Checked   := McpSettings.AutoStartServer;
   FListen.Text         := McpSettings.ListenAddress;
   ListenChanged(nil);
   FFileLabel.Caption   := 'Stored in ' + McpSettings.ConfigFileName;
@@ -458,6 +464,7 @@ begin
       InitializeMcpServer;
     end;
   end;
+  McpSettings.AutoStartServer     := FAutoStart.Checked;
   McpSettings.ClaudePath          := Trim(FClaudePath.Text);
   McpSettings.WorkingDirectory    := Trim(FWorkDir.Text);
   McpSettings.ConfigArgs          := Trim(FConfigArgs.Text);
