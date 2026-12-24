@@ -190,7 +190,7 @@ first one's key; the clock of the other machine must be within about a minute of
 
 ## Amendment 2: a return path for corrections (2026-11-24, proposed, for 1.9)
 
-**Status of this amendment:** Accepted by the person on 2026-11-24 (the four points at its end). Nothing below is built yet. It replaces the first text's "Not done" line "No push back to
+**Status of this amendment:** Accepted by the person on 2026-11-24 (the four points at its end). Built 2026-12-23 on the branch `feat/git-return` (listener and parser in `McpGitServe`, `link`/`start` parameters and the actions `incoming`, `discard`, `discard_all` in `McpToolsGitServe`); the run on the Linux box with a real push from the box is still to do. It replaces the first text's "Not done" line "No push back to
 this machine", and only for a linked machine whose person allowed it.
 
 ### Why
@@ -240,7 +240,7 @@ a push from the box. Hooks are code; the receiving service must not be a way to 
   `-c receive.denyDeletes=true` and `-c receive.denyNonFastForwards=true` back up decision 2; `-c receive.autogc=false` leaves
   housekeeping to the person.
 - `-c receive.maxInputSize=<N>` and the request limit of the listener (64 MB, 10 minutes) bound one push; the service also counts
-  bytes per start (default cap 64 MB, the size of one request; `return_mb` raises or lowers it, at most 512) and closes after `pushes` pushes (default 1, like `fetches`). A pack
+  bytes per start (default cap 64 MB, the size of one request; `return_mb` raises or lowers it, at most 512) and closes after `pushes` pushes (default 1; with it `fetches` does not apply, because the box fetches first and pushes after: a fetch limit would close the listener in between). A pack
   that fails a check is dropped in git's own quarantine: nothing is kept.
 - At most one receiving child at a time, apart from the two of the read service.
 
@@ -287,7 +287,7 @@ already have dialogs. The tool results that show an incoming commit say so.
 
 - The Linux run closes the loop: `git_serve` there, a change made on the box, `push`, and `git_cherry_pick` here, no patch typed out.
 - One more route and one parser in `McpGitServe.pas`; `git_serve` gets `return`, `pushes`, `return_mb` and the actions `incoming`,
-  `discard`, `discard_all`. No other tool changes. A new action and parameters make a minor release: 1.9.0.
+  `discard`, `discard_all`. No other tool changes. New actions and parameters make a minor release.
 - The write-scope audit (ADR-034) gets a row: **receiving** writes objects and refs under `refs/mcp/incoming/` of the repository
   served and nothing else, only for a linked machine that was allowed it.
 

@@ -306,9 +306,12 @@ Testing on another machine ([ADR-035](adr/0035-serving-code-to-a-test-machine.md
   `status`, `stop`. A machine without a link: `start` asks the user
   every time and returns ready `bash` and `powershell` commands with a code of a minute
   ([`scripts/mcp-pull.sh`](../scripts/mcp-pull.sh) does the same from a file).
-  The traffic is one way: a fix made on the other machine does not come back by itself. There, `git diff
-  refs/remotes/mcp/snapshot` gives the change; the assistant reads it through its shell and applies it
-  here (a return path is planned, see ADR-035).
+  Corrections come back only when the user allowed it: `link` with `return=true` asks once more, and
+  `start` with `return=true` opens, for that run, a service that takes a `git push mcp HEAD:refs/mcp/incoming/<name>`
+  and nothing else (no branch, no tag, no delete, no hook run; `pushes` and `return_mb` limit it).
+  `incoming` lists what arrived, `git_log` and `git_diff` with `ref` show it, `git_cherry_pick` takes it,
+  `discard` and `discard_all` remove it. Without it, the change comes back as a patch (`git diff
+  refs/remotes/mcp/snapshot` on that machine). See ADR-035, amendment 2.
 
 For the file open in the editor: `git_blame` (who last changed a line, and in
 which commit) defaults to the active editor's file and cursor line, and blames

@@ -56,6 +56,8 @@ type
     procedure TestAdvertisementHidesTheBranches;
     procedure TestPushLimitClosesTheListener;
     procedure TestPushOverTheCapIsRefused;
+    procedure TestReceiveProbeIsOnlyAFlush;
+    procedure TestPushLargerThanThePostBuffer;
   end;
 
 implementation
@@ -201,24 +203,6 @@ begin
   end;
 end;
 
-procedure TTestGitServe.TestLastObjectIdSkipsWarnings;
-const
-  Sha1  = 'df2da8fd646e0f77e60231bf3234e189bd09515f';
-  Sha256 = 'df2da8fd646e0f77e60231bf3234e189bd09515f0123456789abcdef01234567';
-begin
-  CheckEquals(Sha1, McpLastObjectId(Sha1), 'a plain id');
-  CheckEquals(Sha1, McpLastObjectId(Sha1 + #10), 'with a newline');
-  CheckEquals(Sha1, McpLastObjectId(
-    'warning: in the working copy of ''a.lpi'', LF will be replaced by CRLF the next time Git touches it'
-    + #10 + Sha1), 'the warning comes first');
-  CheckEquals(Sha1, McpLastObjectId('warning: x' + #13#10 + Sha1 + #13#10), 'CRLF lines');
-  CheckEquals(Sha256, McpLastObjectId(Sha256), 'a SHA-256 id');
-  CheckEquals('', McpLastObjectId(''), 'nothing');
-  CheckEquals('', McpLastObjectId('fatal: not a git repository'), 'only text');
-  CheckEquals('', McpLastObjectId('df2da8fd646e0f77e60231bf3234e189bd09515'), 'one digit short');
-  CheckEquals('', McpLastObjectId('zf2da8fd646e0f77e60231bf3234e189bd09515f'), 'not hex');
-end;
-
 procedure TTestGitServe.TestFetchWithWrongCodeFails;
 var
   Srv : TGitServe;
@@ -245,6 +229,27 @@ begin
   CheckTrue(Pos('old port', McpServeHint(0, 0, 0, 30)) > 0, 'nobody connected');
   CheckTrue(Pos('code was refused', McpServeHint(0, 2, 4, 1)) > 0, 'codes refused: old key');
   CheckEquals('', McpServeHint(0, 0, 2, 100), 'connected, waiting for the fetch');
+end;
+
+{ git prints a warning before the id when a tracked file has the wrong line endings; the
+  helpers capture stdout and stderr together, and the snapshot failed with "Not a valid object
+  name warning: ..." (found 2026-12-23 with a .lpi edited with LF on Windows). }
+procedure TTestGitServe.TestLastObjectIdSkipsWarnings;
+const
+  Sha1  = 'df2da8fd646e0f77e60231bf3234e189bd09515f';
+  Sha256 = 'df2da8fd646e0f77e60231bf3234e189bd09515f0123456789abcdef01234567';
+begin
+  CheckEquals(Sha1, McpLastObjectId(Sha1), 'a plain id');
+  CheckEquals(Sha1, McpLastObjectId(Sha1 + #10), 'with a newline');
+  CheckEquals(Sha1, McpLastObjectId(
+    'warning: in the working copy of ''a.lpi'', LF will be replaced by CRLF the next time Git touches it'
+    + #10 + Sha1), 'the warning comes first');
+  CheckEquals(Sha1, McpLastObjectId('warning: x' + #13#10 + Sha1 + #13#10), 'CRLF lines');
+  CheckEquals(Sha256, McpLastObjectId(Sha256), 'a SHA-256 id');
+  CheckEquals('', McpLastObjectId(''), 'nothing');
+  CheckEquals('', McpLastObjectId('fatal: not a git repository'), 'only text');
+  CheckEquals('', McpLastObjectId('df2da8fd646e0f77e60231bf3234e189bd09515'), 'one digit short');
+  CheckEquals('', McpLastObjectId('zf2da8fd646e0f77e60231bf3234e189bd09515f'), 'not hex');
 end;
 
 procedure TTestGitServe.TestKeyFingerprint;
@@ -698,6 +703,54 @@ begin
       if Srv.Running then Sleep(20);
     CheckFalse(Srv.Running, 'closed itself after the push');
     CheckFalse(Push(Box, Srv, 'HEAD:refs/mcp/incoming/two', Out_), 'a second push finds nobody');
+  finally
+    Srv.Free;
+  end;
+end;
+
+{ Found on the Linux box (2026-12-23): a push too big for http.postBuffer (1 MB) starts with a
+  POST of "0000" to ask whether the server will take it; answering 403 ended every push of a
+  whole history.  Only that exact flush is a probe. }
+procedure TTestGitServe.TestReceiveProbeIsOnlyAFlush;
+begin
+  CheckTrue(McpIsReceiveProbe('0000'), 'the flush');
+  CheckFalse(McpIsReceiveProbe(''), 'nothing');
+  CheckFalse(McpIsReceiveProbe('00000000'), 'two flushes');
+  CheckFalse(McpIsReceiveProbe('0000 '), 'a flush and a blank');
+  CheckFalse(McpIsReceiveProbe('0032' + StringOfChar('0', 46)), 'a command');
+end;
+
+procedure TTestGitServe.TestPushLargerThanThePostBuffer;
+var
+  Srv : TGitServe;
+  Why, Box, Out_ : string;
+  F : TFileStream;
+  Buf : array[0..65535] of Byte;
+  I, J : Integer;
+begin
+  if FGit = '' then Ignore('no git');
+  Srv := TGitServe.Create(FGit, FRepo, '127.0.0.1', McpServeKey('tok'));
+  try
+    Srv.Receive := True;
+    CheckTrue(Srv.Start(1, Why), Why);
+    Box := MakeBox;
+    { 2.5 MB that does not compress: more than the 1 MB git sends in one request }
+    RandSeed := 12345;
+    F := TFileStream.Create(Box + PathDelim + 'big.bin', fmCreate);
+    try
+      for I := 1 to 40 do
+      begin
+        for J := 0 to High(Buf) do Buf[J] := Random(256);
+        F.WriteBuffer(Buf, SizeOf(Buf));
+      end;
+    finally
+      F.Free;
+    end;
+    GitRun(Box, ['add', 'big.bin'], Out_);
+    GitRun(Box, ['commit', '-q', '-m', 'a big file'], Out_);
+    CheckTrue(Push(Box, Srv, 'HEAD:refs/mcp/incoming/big', Out_), 'the push: ' + Out_);
+    CheckEquals(Rev(Box, 'HEAD'), Rev(FRepo, 'refs/mcp/incoming/big'), 'the ref holds the box commit');
+    CheckEquals(1, Srv.Pushed, 'the probe is not a push');
   finally
     Srv.Free;
   end;

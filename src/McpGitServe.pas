@@ -40,6 +40,10 @@ function McpPickPort(const ALocal: string): Word;
   False, with AWhy, when APeer is not one or there is no route. }
 function McpLocalAddressFor(const APeer: string; out ALocal, AWhy: string): Boolean;
 
+{ A receive request that is only the flush packet ("0000"): git's probe before a push that is
+  too big for one buffer.  It carries no command. }
+function McpIsReceiveProbe(const ABody: string): Boolean;
+
 { ADR-035 amendment 2: the one place a push from the other machine may land.
   True for refs/mcp/incoming/<name>: one component of 1 to 64 characters from [A-Za-z0-9._-],
   not starting with '.' or '-', not ending in '.' or '.lock', without '..'. }
@@ -350,6 +354,11 @@ begin
   finally
     CloseSocket(S);
   end;
+end;
+
+function McpIsReceiveProbe(const ABody: string): Boolean;
+begin
+  Result := ABody = '0000';
 end;
 
 { ── The one ref a push may reach ─────────────────────────────────────────── }
@@ -924,6 +933,14 @@ begin
     end;
     Body := Plain;
   end;
+  { git sends a flush alone ("0000") before a large push, to find out whether the server will
+    take it (remote-curl's probe_rpc, from http.postBuffer = 1 MB up).  There is nothing to
+    run and nothing is written: an empty 200, as git-http-backend gives. }
+  if McpIsReceiveProbe(Body) then
+  begin
+    Respond(200, 'OK', 'Content-Type: application/x-git-receive-pack-result' + #13#10);
+    Exit;
+  end;
   if not McpCheckReceiveCommands(Body, Why, nil) then
   begin
     Respond(403, 'Forbidden');
@@ -1405,3 +1422,4 @@ initialization
   GServeClock := nil;
 
 end.
+
