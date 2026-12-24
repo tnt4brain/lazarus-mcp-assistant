@@ -102,6 +102,11 @@ function McpServeHint(AServed, AWrong, AConnects, ASecondsRunning: Integer): str
   one on the other machine without showing the key. }
 function McpKeyFingerprint(const AKey: string): string;
 
+{ The object id a git command printed: the last line that is 40 or 64 hex digits, '' when there
+  is none.  What the helpers capture is stdout and stderr together, and git can put a warning
+  in front of the id (the line-ending note for a file edited with the wrong endings does). }
+function McpLastObjectId(const AText: string): string;
+
 var
   { Seconds since 1970 (UTC); a test can replace it. }
   GServeClock : function: Int64 = nil;
@@ -876,6 +881,39 @@ function TGitServe.SecondsRunning: Integer;
 begin
   if not Running then Exit(0);
   Result := Integer((GetTickCount64 - FStartTick) div 1000);
+end;
+
+function McpLastObjectId(const AText: string): string;
+var
+  Lines : TStringList;
+  I, J  : Integer;
+  S     : string;
+  Hex   : Boolean;
+begin
+  Result := '';
+  Lines := TStringList.Create;
+  try
+    Lines.Text := AText;
+    for I := Lines.Count - 1 downto 0 do
+    begin
+      S := Trim(Lines[I]);
+      if (Length(S) <> 40) and (Length(S) <> 64) then Continue;
+      Hex := True;
+      for J := 1 to Length(S) do
+        if not (S[J] in ['0'..'9', 'a'..'f', 'A'..'F']) then
+        begin
+          Hex := False;
+          Break;
+        end;
+      if Hex then
+      begin
+        Result := S;
+        Exit;
+      end;
+    end;
+  finally
+    Lines.Free;
+  end;
 end;
 
 function McpServeHint(AServed, AWrong, AConnects, ASecondsRunning: Integer): string;

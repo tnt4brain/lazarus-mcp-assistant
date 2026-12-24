@@ -42,6 +42,7 @@ type
     procedure TestHintNamesAStaleBox;
     procedure TestKeyFingerprint;
     procedure TestConnectionsAreCounted;
+    procedure TestLastObjectIdSkipsWarnings;
   end;
 
 implementation
@@ -184,6 +185,24 @@ begin
   finally
     Srv.Free;
   end;
+end;
+
+procedure TTestGitServe.TestLastObjectIdSkipsWarnings;
+const
+  Sha1  = 'df2da8fd646e0f77e60231bf3234e189bd09515f';
+  Sha256 = 'df2da8fd646e0f77e60231bf3234e189bd09515f0123456789abcdef01234567';
+begin
+  CheckEquals(Sha1, McpLastObjectId(Sha1), 'a plain id');
+  CheckEquals(Sha1, McpLastObjectId(Sha1 + #10), 'with a newline');
+  CheckEquals(Sha1, McpLastObjectId(
+    'warning: in the working copy of ''a.lpi'', LF will be replaced by CRLF the next time Git touches it'
+    + #10 + Sha1), 'the warning comes first');
+  CheckEquals(Sha1, McpLastObjectId('warning: x' + #13#10 + Sha1 + #13#10), 'CRLF lines');
+  CheckEquals(Sha256, McpLastObjectId(Sha256), 'a SHA-256 id');
+  CheckEquals('', McpLastObjectId(''), 'nothing');
+  CheckEquals('', McpLastObjectId('fatal: not a git repository'), 'only text');
+  CheckEquals('', McpLastObjectId('df2da8fd646e0f77e60231bf3234e189bd09515'), 'one digit short');
+  CheckEquals('', McpLastObjectId('zf2da8fd646e0f77e60231bf3234e189bd09515f'), 'not hex');
 end;
 
 procedure TTestGitServe.TestFetchWithWrongCodeFails;
