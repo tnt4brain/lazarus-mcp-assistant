@@ -567,7 +567,12 @@ begin
       AWhy := 'write-tree: ' + Trim(Text);
       Exit;
     end;
-    Tree := Trim(Text);
+    Tree := McpLastObjectId(Text);
+    if Tree = '' then
+    begin
+      AWhy := 'write-tree: no tree id in ' + Trim(Text);
+      Exit;
+    end;
     { the commit only carries the tree: no signing, an identity of its own }
     if not Run(['-c', 'user.name=mcp', '-c', 'user.email=mcp@localhost',
         '-c', 'commit.gpgsign=false', 'commit-tree', Tree, '-p', AHead, '-m', 'mcp snapshot'],
@@ -576,7 +581,12 @@ begin
       AWhy := 'commit-tree: ' + Trim(Text);
       Exit;
     end;
-    ASha   := Trim(Text);
+    ASha := McpLastObjectId(Text);
+    if ASha = '' then
+    begin
+      AWhy := 'commit-tree: no commit id in ' + Trim(Text);
+      Exit;
+    end;
     Result := True;
   finally
     DeleteFile(Idx);
@@ -666,6 +676,9 @@ begin
       Refused(Ctx, 'Already serving ' + GServer.Peer + ' (git_serve status); stop it first.');
       Exit;
     end;
+    { a listener that has ended (time up, fetch limit) still holds its port until it is freed: a
+      linked machine's port is fixed, so the next start would find it in use }
+    FreeAndNil(GServer);
   finally
     GLock.Leave;
   end;
@@ -719,7 +732,7 @@ begin
   Head := Sha;
   if Snapshot then
   begin
-    Key := QueryText(G, ['stash', 'create']);
+    Key := McpLastObjectId(QueryText(G, ['stash', 'create']));
     if Key <> '' then Sha := Key;
     if ASpecs.Count > 0 then
     begin
