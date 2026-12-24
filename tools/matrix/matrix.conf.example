@@ -15,6 +15,9 @@ WIN_50_LAZ=C:\lazarus50
 WIN_50_PCP=C:\matrix\pcp50
 WIN_50_PORT=56281
 
+# A folder with the CHM help books (rtl.chm, lcl.chm, ...) for the tests of help_* on real books; the
+# Lazarus trees of the matrix often have none.  Without it those tests are ignored.
+#CHM_DIR=C:\lazarus\docs\chm
 # Linux (optional): a command, run from the repository root, that runs the suite on the Linux
 # machines named in LINUX_VERSIONS and leaves tools\matrix\out\linux<V>.full.txt and
 # linux<V>.prog.txt for each (see docs/testing.md).  Leave both lines out for a Windows-only matrix.

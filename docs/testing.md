@@ -36,6 +36,8 @@ tests/mcpserver_tests.exe --all --format=plain
 
 The table lists the main suites and its counts date from earlier releases: the program prints the real ones (617 tests in the default run on Windows with Lazarus 4.6, 4 of them opt-in and ignored; 645 on Windows with `MCP_DEBUG_TESTS=1`, 643 on Linux).
 
+`TTestHelpChm` (the `help_*` tools, ADR-037) runs without the IDE. Its tests on real books read the CHM files of a Lazarus installation: set `MCP_TEST_CHM_DIR` to its `docs/chm` folder (`ide_run_tests` has an `env` argument for it; the matrix runner passes `CHM_DIR` of `matrix.conf`, because the Lazarus trees of a matrix often have no docs), or they are ignored.
+
 The runner detects the running server by reading `mcpassistantoptions.xml` and pinging it. It looks in `%LOCALAPPDATA%\lazarus` on Windows and `~/.lazarus` elsewhere; set `MCP_OPTIONS_FILE` if Lazarus runs with `--pcp`. If the server is not up, the suites that need it are skipped. With `MCP_DEBUG_TESTS=1` the debugger suite opens the debuggee project itself and reopens yours afterwards; it stops with an error instead if your project or an editor has unsaved changes.
 
 ## Every Lazarus version at once: `tools/matrix` (1.9.0)

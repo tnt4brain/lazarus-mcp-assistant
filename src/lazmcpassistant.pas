@@ -22,7 +22,8 @@ uses
   McpToolsGitRemote, McpToolsGitHistory, McpConflictFiles, McpGitConflicts, 
   McpMarkdownHighlight, McpLimitedMode, McpToolScope, McpFoldersOptions, 
   McpToolsStatus, McpGitServe, McpToolsGitServe, McpProcess, 
-  McpToolsIdeWindows, McpPrompts, McpProgress, LazarusPackageIntf;
+  McpToolsIdeWindows, McpPrompts, McpProgress, McpChmHelp, McpToolsHelp, 
+  LazarusPackageIntf;
 
 implementation
 

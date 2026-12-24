@@ -15,8 +15,8 @@
     </CompilerOptions>
     <Description Value="Runs a local Model Context Protocol (MCP) server inside the Lazarus IDE so AI assistants can read and edit code, build, debug, use the form designer, manage packages and use git. Listens on localhost only, protected by a token. Tested with Lazarus 4.x and FPC 3.2.2."/>
     <License Value="BSD-3-Clause"/>
-    <Version Major="1" Minor="9" Release="3"/>
-    <Files Count="67">
+    <Version Major="1" Minor="10"/>
+    <Files Count="69">
       <Item1>
         <Filename Value="lazmcpassistant.pas"/>
         <UnitName Value="LazMcpAssistant"/>
@@ -286,6 +286,14 @@
         <Filename Value="McpProgress.pas"/>
         <UnitName Value="McpProgress"/>
       </Item67>
+      <Item68>
+        <Filename Value="McpChmHelp.pas"/>
+        <UnitName Value="McpChmHelp"/>
+      </Item68>
+      <Item69>
+        <Filename Value="McpToolsHelp.pas"/>
+        <UnitName Value="McpToolsHelp"/>
+      </Item69>
     </Files>
     <CompatibilityMode Value="True"/>
     <RequiredPkgs Count="7">

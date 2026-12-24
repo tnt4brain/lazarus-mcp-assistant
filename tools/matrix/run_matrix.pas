@@ -308,7 +308,7 @@ begin
     Say('== Windows ' + AName + ': ' + IntToStr(HiddenDesktopWindows) + ' windows on the hidden desktop');
   Say('== Windows ' + AName + ': full suite');
   Run(Repo + '\tests\mcpserver_tests.exe', ['--all', '--format=plain'], Repo + '\tests',
-    ['-MCP_TEST_HOOKS', 'MCP_OPTIONS_FILE=' + Opt, 'MCP_DEBUG_TESTS=1'], 1500,
+    ['-MCP_TEST_HOOKS', 'MCP_OPTIONS_FILE=' + Opt, 'MCP_DEBUG_TESTS=1', 'MCP_TEST_CHM_DIR=' + Cfg('CHM_DIR')], 1500,
     OutDir + 'win' + AName + '.full.txt', Dummy);
   Say('== Windows ' + AName + ': progress suite');
   Run(Repo + '\tests\mcpserver_tests.exe', ['--suite=TTestProgress', '--format=plain'], Repo + '\tests',

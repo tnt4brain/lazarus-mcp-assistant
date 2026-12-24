@@ -36,6 +36,7 @@ type
     FWinChoice       : TComboBox; { Windows: the terminal host }
     FWinIds          : TStringList;
     FGitPath        : TFileNameEdit;
+    FHelpFolders    : TEdit;     { more folders with .chm files (help_list) }
     FAllowInstall    : TCheckBox;
     FAliasStrict     : TCheckBox;
     FReviewGroup     : TGroupBox;
@@ -207,6 +208,10 @@ begin
   AddLabel(FToolsGroup, 'git executable (empty: git on PATH):');
   FGitPath := TFileNameEdit.Create(Self);
   Place(FGitPath, FToolsGroup);
+  AddLabel(FToolsGroup, 'Folders with help (.chm) files for help_list, besides the docs/chm folder ' +
+                        'of Lazarus; separate several with ; :');
+  FHelpFolders := TEdit.Create(Self);
+  Place(FHelpFolders, FToolsGroup);
 
   FReviewGroup := AddGroup('A file with unsaved edits changed on disk');
   AddLabel(FReviewGroup, 'What to do when a file changed on disk (an assistant wrote it) ' +
@@ -430,6 +435,7 @@ begin
   FTerminal.Text       := McpSettings.TerminalCommand;
   {$ENDIF}
   FGitPath.Text       := McpSettings.GitPath;
+  FHelpFolders.Text   := McpSettings.HelpFolders;
   FAllowInstall.Checked := McpSettings.AllowPackageInstall;
   FAliasStrict.Checked  := McpSettings.AliasStrict;
   case McpSettings.ReviewPolicy of
@@ -477,6 +483,7 @@ begin
   McpSettings.TerminalCommand     := Trim(FTerminal.Text);
   {$ENDIF}
   McpSettings.GitPath             := Trim(FGitPath.Text);
+  McpSettings.HelpFolders         := Trim(FHelpFolders.Text);
   McpSettings.AllowPackageInstall := FAllowInstall.Checked;
   McpSettings.AliasStrict         := FAliasStrict.Checked;
   case FReviewPolicy.ItemIndex of
