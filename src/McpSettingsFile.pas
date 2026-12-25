@@ -31,6 +31,7 @@ type
     FWinTerminal: string;           { Windows: default, cmd, powershell, wt, gitbash, custom }
     FWinTerminalCustom: string;     { Windows custom: exe plus argument template }
     FGitPath: string;               { '' = git on PATH }
+    FHelpFolders: string;           { more folders with .chm files for help_list, separated by ; (ADR-037) }
     FAllowPackageInstall: Boolean;  { assistants may install new packages (ADR-013) }
     FAliasStrict: Boolean;          { old tool and parameter names are refused (ADR-031) }
     FMarkdownZoom: Integer;         { Markdown view: points added to the default text size (Ctrl+wheel) }
@@ -73,6 +74,7 @@ type
     property WinTerminal: string read FWinTerminal write FWinTerminal;
     property WinTerminalCustom: string read FWinTerminalCustom write FWinTerminalCustom;
     property GitPath: string read FGitPath write FGitPath;
+    property HelpFolders: string read FHelpFolders write FHelpFolders;
     property AllowPackageInstall: Boolean read FAllowPackageInstall write FAllowPackageInstall;
     property AliasStrict: Boolean read FAliasStrict write FAliasStrict;
     { the zoom the Markdown view last had, as points above its default size; new tabs start there }
@@ -129,6 +131,7 @@ begin
   FWinTerminal         := 'default';
   FWinTerminalCustom   := '';
   FGitPath             := '';
+  FHelpFolders         := '';
   FAllowPackageInstall := False;
   FAliasStrict := False;
   FMarkdownZoom        := 0;
@@ -271,6 +274,7 @@ begin
     FWinTerminal      := FXmlConfig.GetValue('Claude/WinTerminal', 'default');
     FWinTerminalCustom := FXmlConfig.GetValue('Claude/WinTerminalCustom', '');
     FGitPath          := FXmlConfig.GetValue('Tools/GitPath', '');
+    FHelpFolders      := FXmlConfig.GetValue('Tools/HelpFolders', '');
     FAllowPackageInstall := FXmlConfig.GetValue('Security/AllowPackageInstall', False);
     FAliasStrict         := FXmlConfig.GetValue('Tools/AliasStrict', False);
     FMarkdownZoom        := FXmlConfig.GetValue('Markdown/Zoom', 0);
@@ -306,6 +310,7 @@ begin
     FXmlConfig.SetValue('Claude/WinTerminal',      FWinTerminal);
     FXmlConfig.SetValue('Claude/WinTerminalCustom', FWinTerminalCustom);
     FXmlConfig.SetValue('Tools/GitPath',           FGitPath);
+    FXmlConfig.SetValue('Tools/HelpFolders',       FHelpFolders);
     FXmlConfig.SetValue('Security/AllowPackageInstall', FAllowPackageInstall);
     FXmlConfig.SetValue('Tools/AliasStrict',       FAliasStrict);
     FXmlConfig.SetValue('Markdown/Zoom',           FMarkdownZoom);

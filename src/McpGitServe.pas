@@ -40,6 +40,22 @@ function McpPickPort(const ALocal: string): Word;
   False, with AWhy, when APeer is not one or there is no route. }
 function McpLocalAddressFor(const APeer: string; out ALocal, AWhy: string): Boolean;
 
+{ A receive request that is only the flush packet ("0000"): git's probe before a push that is
+  too big for one buffer.  It carries no command. }
+function McpIsReceiveProbe(const ABody: string): Boolean;
+
+{ ADR-035 amendment 2: the one place a push from the other machine may land.
+  True for refs/mcp/incoming/<name>: one component of 1 to 64 characters from [A-Za-z0-9._-],
+  not starting with '.' or '-', not ending in '.' or '.lock', without '..'. }
+function McpIncomingRefOk(const ARef: string): Boolean;
+
+{ Checks the command list at the head of a git-receive-pack request (pkt-lines
+  "<old> <new> <ref>", the first with the capabilities after a NUL, up to the flush).
+  True only when every command creates or updates a ref for which McpIncomingRefOk holds
+  (no delete) and the capabilities are the ones named in the amendment; ARefs (may be nil)
+  gets the refs.  AWhy says what was wrong.  The pack behind the list is not looked at. }
+function McpCheckReceiveCommands(const ABody: string; out AWhy: string; ARefs: TStrings): Boolean;
+
 type
   TGitServe = class
   private
@@ -58,6 +74,15 @@ type
     FStartTick : QWord;
     FFetchesLeft : LongInt;
     FFetchLimit  : LongInt;
+    { amendment 2: the receiving service, closed unless Receive is set before Start }
+    FReceive     : Boolean;
+    FPushLimit   : LongInt;
+    FPushesLeft  : LongInt;
+    FPushed      : LongInt;
+    FReceiveCap  : Int64;
+    FReceived    : Int64;
+    FReceiving   : LongInt;
+    FHooksDir    : string;
     FLock      : TCriticalSection;
     FConns     : TList;
     FThread    : TThread;
@@ -91,6 +116,14 @@ type
     property  Connects: LongInt read FConnects; { requests of any kind, answered or refused }
     { The listener closes itself after this many answered fetches (0 = no limit); set before Start. }
     property  FetchLimit : LongInt read FFetchLimit write FFetchLimit;
+    { Receiving (ADR-035 amendment 2); all set before Start.  Receive opens git-receive-pack
+      for refs/mcp/incoming/* only; PushLimit closes the listener after that many pushes (0 = no
+      limit); ReceiveCap is the number of bytes one start accepts in all. }
+    property  Receive     : Boolean read FReceive write FReceive;
+    property  PushLimit   : LongInt read FPushLimit write FPushLimit;
+    property  ReceiveCap  : Int64   read FReceiveCap write FReceiveCap;
+    property  Pushed      : LongInt read FPushed;      { pushes accepted }
+    property  Received    : Int64   read FReceived;    { bytes accepted }
   end;
 
 { What a stuck fetch most likely means, for the status of a running server: '' when all is well
@@ -323,6 +356,164 @@ begin
   end;
 end;
 
+function McpIsReceiveProbe(const ABody: string): Boolean;
+begin
+  Result := ABody = '0000';
+end;
+
+{ ── The one ref a push may reach ─────────────────────────────────────────── }
+
+function McpIncomingRefOk(const ARef: string): Boolean;
+const
+  Prefix = 'refs/mcp/incoming/';
+var
+  Name : string;
+  I    : Integer;
+begin
+  Result := False;
+  if Copy(ARef, 1, Length(Prefix)) <> Prefix then Exit;
+  Name := Copy(ARef, Length(Prefix) + 1, MaxInt);
+  if (Length(Name) < 1) or (Length(Name) > 64) then Exit;
+  if Name[1] in ['.', '-'] then Exit;
+  for I := 1 to Length(Name) do
+    if not (Name[I] in ['A'..'Z', 'a'..'z', '0'..'9', '.', '_', '-']) then Exit;
+  if Pos('..', Name) > 0 then Exit;
+  if Name[Length(Name)] = '.' then Exit;
+  if (Length(Name) >= 5) and (Copy(Name, Length(Name) - 4, 5) = '.lock') then Exit;
+  Result := True;
+end;
+
+function IsHexSha(const S: string): Boolean;
+var
+  I : Integer;
+begin
+  Result := Length(S) = 40;
+  if not Result then Exit;
+  for I := 1 to 40 do
+    if not (S[I] in ['0'..'9', 'a'..'f']) then
+      Exit(False);
+end;
+
+{ The capabilities a client may send with a push (amendment 2, decision 2). }
+function ReceiveCapOk(const ACap: string): Boolean;
+begin
+  Result := (ACap = 'report-status') or (ACap = 'report-status-v2') or (ACap = 'side-band-64k') or
+    (ACap = 'quiet') or (ACap = 'atomic') or (ACap = 'ofs-delta') or (ACap = 'object-format=sha1') or
+    ((Copy(ACap, 1, 6) = 'agent=') and (Length(ACap) <= 100));
+end;
+
+function McpCheckReceiveCommands(const ABody: string; out AWhy: string; ARefs: TStrings): Boolean;
+const
+  MAX_COMMANDS = 16;
+var
+  P, L, I, Z, N : Integer;
+  Hex, Line, Old, New, Ref, Caps, Cap : string;
+begin
+  Result := False;
+  AWhy := '';
+  if ARefs <> nil then ARefs.Clear;
+  P := 1;
+  N := 0;
+  while True do
+  begin
+    if P + 3 > Length(ABody) then
+    begin
+      AWhy := 'the command list ends before its flush';
+      Exit;
+    end;
+    Hex := LowerCase(Copy(ABody, P, 4));
+    for I := 1 to 4 do
+      if not (Hex[I] in ['0'..'9', 'a'..'f']) then
+      begin
+        AWhy := 'the command list is not in pkt-line form';
+        Exit;
+      end;
+    L := StrToInt('$' + Hex);
+    if L = 0 then
+    begin
+      if N = 0 then
+      begin
+        AWhy := 'no command';
+        Exit;
+      end;
+      Exit(True);
+    end;
+    if (L < 4 + 83) or (P + L - 1 > Length(ABody)) then
+    begin
+      AWhy := 'a command is cut short or too short';
+      Exit;
+    end;
+    Line := Copy(ABody, P + 4, L - 4);
+    Inc(P, L);
+    if (Line <> '') and (Line[Length(Line)] = #10) then SetLength(Line, Length(Line) - 1);
+    Caps := '';
+    Z := Pos(#0, Line);
+    if N = 0 then
+    begin
+      if Z > 0 then
+      begin
+        Caps := Copy(Line, Z + 1, MaxInt);
+        Line := Copy(Line, 1, Z - 1);
+      end;
+    end
+    else if Z > 0 then
+    begin
+      AWhy := 'capabilities after the first command';
+      Exit;
+    end;
+    Inc(N);
+    if N > MAX_COMMANDS then
+    begin
+      AWhy := 'more than ' + IntToStr(MAX_COMMANDS) + ' commands';
+      Exit;
+    end;
+    if (Length(Line) < 83) or (Line[41] <> ' ') or (Line[82] <> ' ') then
+    begin
+      AWhy := 'not a command: ' + Copy(Line, 1, 20);
+      Exit;
+    end;
+    Old := Copy(Line, 1, 40);
+    New := Copy(Line, 42, 40);
+    Ref := Copy(Line, 83, MaxInt);
+    if not (IsHexSha(Old) and IsHexSha(New)) then
+    begin
+      AWhy := 'a command without two object names';
+      Exit;
+    end;
+    if New = StringOfChar('0', 40) then
+    begin
+      AWhy := 'a delete is not allowed';
+      Exit;
+    end;
+    if not McpIncomingRefOk(Ref) then
+    begin
+      AWhy := 'only refs/mcp/incoming/<name> may be written, not ' + Copy(Ref, 1, 60);
+      Exit;
+    end;
+    Caps := Trim(Caps);
+    while Caps <> '' do
+    begin
+      Z := Pos(' ', Caps);
+      if Z = 0 then
+      begin
+        Cap := Caps;
+        Caps := '';
+      end
+      else
+      begin
+        Cap := Copy(Caps, 1, Z - 1);
+        Caps := TrimLeft(Copy(Caps, Z + 1, MaxInt));
+      end;
+      if not ReceiveCapOk(Cap) then
+      begin
+        AWhy := 'capability not allowed: ' + Copy(Cap, 1, 40);
+        Exit;
+      end;
+    end;
+    if ARefs <> nil then ARefs.Add(Ref);
+  end;
+end;
+
 { ── One connection ───────────────────────────────────────────────────────── }
 
 type
@@ -344,6 +535,10 @@ type
     { True when the answer carried a packfile: that is a fetch, whatever the protocol version }
     function  UploadPack(AAdvertise, AV2: Boolean; const ABody: string): Boolean;
     procedure Handle;
+    { git-receive-pack (ADR-035 amendment 2): True when the child ended well, i.e. a push was accepted }
+        function  ReceivePack(AAdvertise: Boolean; const ABody: string): Boolean;
+        { The two receive routes; False when AMethod/APath is not one of them. }
+        function  HandleReceive(const AMethod, APath: string): Boolean;
   protected
     procedure Execute; override;
   public
@@ -605,6 +800,181 @@ begin
   end;
 end;
 
+function TConnThread.ReceivePack(AAdvertise: Boolean; const ABody: string): Boolean;
+var
+  Proc  : TProcess;
+  I, N  : Integer;
+  Buf   : array[0..16383] of Byte;
+  Chunk, Ctype : string;
+  Started : QWord;
+  Left  : Int64;
+  Stopped : Boolean;
+
+  procedure Cfg(const AValue: string);
+  begin
+    Proc.Parameters.Add('-c');
+    Proc.Parameters.Add(AValue);
+  end;
+
+begin
+  Result := False;
+  Stopped := False;
+  Started := GetTickCount64;
+  Left := FOwner.FReceiveCap - FOwner.FReceived;
+  if Left < 1 then Left := 1;
+  Proc := TProcess.Create(nil);
+  try
+    Proc.Executable := FOwner.FGitExe;
+    { amendment 2: no hook runs, only the incoming namespace is shown and written, objects are
+      checked, nothing is deleted or rewritten, no housekeeping, and the push has a size limit }
+    Cfg('core.hooksPath=' + StringReplace(FOwner.FHooksDir, '\', '/', [rfReplaceAll]));
+    Cfg('receive.hideRefs=refs');
+    Cfg('receive.hideRefs=!refs/mcp/incoming');
+    Cfg('receive.fsckObjects=true');
+    Cfg('receive.denyDeletes=true');
+    Cfg('receive.denyNonFastForwards=true');
+    Cfg('receive.autogc=false');
+    Cfg('receive.advertisePushOptions=false');
+    Cfg('receive.maxInputSize=' + IntToStr(Left));
+    Cfg('gc.auto=0');
+    Proc.Parameters.Add('receive-pack');
+    Proc.Parameters.Add('--stateless-rpc');
+    if AAdvertise then Proc.Parameters.Add('--advertise-refs');
+    Proc.Parameters.Add(FOwner.FRepoDir);
+    Proc.Options := [poUsePipes, poNoConsole];
+    Proc.ShowWindow := swoHide;
+    for I := 1 to GetEnvironmentVariableCount do
+      Proc.Environment.Add(GetEnvironmentString(I));
+    Proc.Environment.Values['GIT_TERMINAL_PROMPT'] := '0';
+    Proc.Execute;
+    if ABody <> '' then
+      Proc.Input.Write(ABody[1], Length(ABody));
+    Proc.CloseInput;
+
+    if AAdvertise then Ctype := 'application/x-git-receive-pack-advertisement'
+    else Ctype := 'application/x-git-receive-pack-result';
+    SendAll('HTTP/1.1 200 OK' + #13#10 + 'Content-Type: ' + Ctype + #13#10 +
+      'Cache-Control: no-cache' + #13#10 + 'Connection: close' + #13#10#13#10);
+    if AAdvertise then
+      SendAll('001f# service=git-receive-pack' + #10 + '0000');
+
+    while True do
+    begin
+      if FOwner.FStopping or (GetTickCount64 - Started > REQUEST_MS) then
+      begin
+        Proc.Terminate(1);
+        Stopped := True;
+        Break;
+      end;
+      N := Proc.Output.NumBytesAvailable;
+      if N > 0 then
+      begin
+        if N > SizeOf(Buf) then N := SizeOf(Buf);
+        N := Proc.Output.Read(Buf, N);
+        if N <= 0 then Break;
+        SetString(Chunk, PChar(@Buf), N);
+        SendAll(Chunk);
+      end
+      else if not Proc.Running then
+        Break
+      else
+        Sleep(5);
+      while Proc.Stderr.NumBytesAvailable > 0 do
+        if Proc.Stderr.Read(Buf, SizeOf(Buf)) <= 0 then Break;
+    end;
+    Proc.WaitOnExit;
+    { the answer may still hold bytes written just before the child ended }
+    while Proc.Output.NumBytesAvailable > 0 do
+    begin
+      N := Proc.Output.NumBytesAvailable;
+      if N > SizeOf(Buf) then N := SizeOf(Buf);
+      N := Proc.Output.Read(Buf, N);
+      if N <= 0 then Break;
+      SetString(Chunk, PChar(@Buf), N);
+      SendAll(Chunk);
+    end;
+    Result := (not AAdvertise) and (not Stopped) and (Proc.ExitStatus = 0);
+  finally
+    Proc.Free;
+  end;
+end;
+
+function TConnThread.HandleReceive(const AMethod, APath: string): Boolean;
+var
+  Body, Plain, Why : string;
+  Adv, Over : Boolean;
+begin
+  Adv := (AMethod = 'GET') and (APath = REPO_PATH + '/info/refs?service=git-receive-pack');
+  Result := Adv or ((AMethod = 'POST') and (APath = REPO_PATH + '/git-receive-pack'));
+  if not Result then Exit;
+  if not FOwner.FReceive then
+  begin
+    Respond(403, 'Forbidden');
+    Exit;
+  end;
+  if Adv then
+  begin
+    ReceivePack(True, '');
+    Exit;
+  end;
+  if Pos('100-continue', LowerCase(FHeaders.Values['expect'])) > 0 then
+    SendAll('HTTP/1.1 100 Continue' + #13#10#13#10);
+  if not ReadBody(Body) then
+  begin
+    Respond(400, 'Bad Request');
+    Exit;
+  end;
+  if Pos('gzip', LowerCase(FHeaders.Values['content-encoding'])) > 0 then
+  begin
+    if not Gunzip(Body, Plain) then
+    begin
+      Respond(400, 'Bad Request');
+      Exit;
+    end;
+    Body := Plain;
+  end;
+  { git sends a flush alone ("0000") before a large push, to find out whether the server will
+    take it (remote-curl's probe_rpc, from http.postBuffer = 1 MB up).  There is nothing to
+    run and nothing is written: an empty 200, as git-http-backend gives. }
+  if McpIsReceiveProbe(Body) then
+  begin
+    Respond(200, 'OK', 'Content-Type: application/x-git-receive-pack-result' + #13#10);
+    Exit;
+  end;
+  if not McpCheckReceiveCommands(Body, Why, nil) then
+  begin
+    Respond(403, 'Forbidden');
+    Exit;
+  end;
+  FOwner.FLock.Enter;
+  try
+    Over := FOwner.FReceived + Length(Body) > FOwner.FReceiveCap;
+    if not Over then Inc(FOwner.FReceived, Length(Body));
+  finally
+    FOwner.FLock.Leave;
+  end;
+  if Over then
+  begin
+    Respond(413, 'Payload Too Large');
+    Exit;
+  end;
+  if InterlockedExchange(FOwner.FReceiving, 1) <> 0 then
+  begin
+    Respond(503, 'Busy');
+    Exit;
+  end;
+  try
+    if ReceivePack(False, Body) then
+    begin
+      InterlockedIncrement(FOwner.FPushed);
+      if (FOwner.FPushLimit > 0) and (InterlockedDecrement(FOwner.FPushesLeft) <= 0) then
+        FOwner.RequestStop;
+    end;
+  finally
+    InterlockedExchange(FOwner.FReceiving, 0);
+  end;
+end;
+
 procedure TConnThread.Handle;
 var
   Head, Line, Method, Path, Body, Plain : string;
@@ -671,7 +1041,7 @@ begin
         FOwner.RequestStop;
     end;
   end
-  else
+  else if not HandleReceive(Method, Path) then
     Respond(404, 'Not Found');
 end;
 
@@ -788,6 +1158,24 @@ begin
     Exit;
   end;
   if not McpLocalAddressFor(FPeer, FHost, AWhy) then Exit;
+  FPushesLeft := FPushLimit;
+  FPushed     := 0;
+  FReceived   := 0;
+  FReceiving  := 0;
+  FHooksDir   := '';
+  if FReceive then
+  begin
+    if FReceiveCap <= 0 then FReceiveCap := 64 * 1024 * 1024;
+    { an empty folder for core.hooksPath: no hook of the repository runs for a push }
+    FHooksDir := IncludeTrailingPathDelimiter(GetTempDir(False)) + 'mcp-nohooks-' +
+      IntToStr(GetProcessID) + '-' + IntToStr(GetTickCount64 mod 100000);
+    if not ForceDirectories(FHooksDir) then
+    begin
+      FHooksDir := '';
+      AWhy := 'The folder for the receiving service could not be made.';
+      Exit;
+    end;
+  end;
   FListen := fpsocket(AF_INET, SOCK_STREAM, 0);
   if FListen = TSocket(-1) then
   begin
@@ -839,6 +1227,11 @@ begin
   begin
     Sleep(10);
     Inc(I);
+  end;
+  if FHooksDir <> '' then
+  begin
+    RemoveDir(FHooksDir);
+    FHooksDir := '';
   end;
 end;
 
@@ -1029,3 +1422,4 @@ initialization
   GServeClock := nil;
 
 end.
+

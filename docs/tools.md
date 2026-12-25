@@ -306,14 +306,34 @@ Testing on another machine ([ADR-035](adr/0035-serving-code-to-a-test-machine.md
   `status`, `stop`. A machine without a link: `start` asks the user
   every time and returns ready `bash` and `powershell` commands with a code of a minute
   ([`scripts/mcp-pull.sh`](../scripts/mcp-pull.sh) does the same from a file).
-  The traffic is one way: a fix made on the other machine does not come back by itself. There, `git diff
-  refs/remotes/mcp/snapshot` gives the change; the assistant reads it through its shell and applies it
-  here (a return path is planned, see ADR-035).
+  Corrections come back only when the user allowed it: `link` with `return=true` asks once more, and
+  `start` with `return=true` opens, for that run, a service that takes a `git push mcp HEAD:refs/mcp/incoming/<name>`
+  and nothing else (no branch, no tag, no delete, no hook run; `pushes` and `return_mb` limit it).
+  `incoming` lists what arrived, `git_log` and `git_diff` with `ref` show it, `git_cherry_pick` takes it,
+  `discard` and `discard_all` remove it. Without it, the change comes back as a patch (`git diff
+  refs/remotes/mcp/snapshot` on that machine). See ADR-035, amendment 2.
 
 For the file open in the editor: `git_blame` (who last changed a line, and in
 which commit) defaults to the active editor's file and cursor line, and blames
 unsaved edits as uncommitted; `git_diff` with `active_file` diffs that file in
 its own repository.
+
+## Help books — `help_*`
+
+Read-only. The CHM files that come with Lazarus (`docs/chm`: `rtl`, `fcl`, `lcl`, `lazutils`, `ref`,
+`prog`, `user`, ...) and the folders named under Tools > Options > MCP Assistant > Folders with help
+files. No tool takes a path: the books are named by `help_list`
+([ADR-037](adr/0037-reading-chm-help.md)).
+
+| Tool | What it does |
+|---|---|
+| `help_list` | The books: `book` (the name the other tools take), `title`, `size`, and whether the book has a table of contents (`toc`), a keyword `index` and a full-text index (`search`) |
+| `help_find` | `query` (a name such as `TStringList.Sorted`, or words that must all occur on a page), optional `book` and `limit` (1-50, default 10). Answers `results` of `book`, `title`, `page`, `kind`: first the keyword hits (`keyword`: exact name, then the name with a kind such as `Abs  procedure`, then names that start with the query), then the pages holding every word (`text`), the ones with most hits and title hits first |
+| `help_read` | With `page` (from `help_find`, the table of contents or the `links` of another page): the page as plain text (`#` headings, code in fences, `-` list items, table cells joined by `\|`), its `title`, `total_chars` and the `links` that stay in the book. `max_chars` (default 12000, at most 50000) and `offset` cut a long page; `truncated` and `next_offset` say where to go on. Without `page`: one level of the table of contents (`entries` with `title`, `page`, `children`); `under` (a page or a title) goes down one entry |
+
+Limits: a book without an index (`prog`, `user`, `fpdoc`, `toc`) answers only the full-text part; one
+without a table of contents says so. The full-text index finds words by their beginning and does not
+rank beyond the hit count.
 
 ## Resources
 

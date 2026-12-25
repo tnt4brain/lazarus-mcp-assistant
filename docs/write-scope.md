@@ -48,3 +48,17 @@ new project or package has no folder to be inside: `project_create`, `project_op
 so its folder becomes writable. The limits keep a client from writing where it has not been given access; they
 do not stop one that may create or open a project from giving itself a new place. If that matters to you,
 the lever is a consent switch for those tools (like `AllowPackageInstall`), not a path rule.
+
+## git_serve: what it reads and what it can write
+
+`git_serve` is not a path-limited tool, and it is not read-only any more. It makes the ref
+`refs/mcp/snapshot` in the repository it serves (a commit of the files as they are on disk), and
+opens a listener that lets **one** linked machine fetch it. If the user allowed it when linking
+(`return`) **and** the call says `return=true`, the same listener also takes a push from that machine
+(ADR-035, amendment 2). What a push can write: objects, and refs named `refs/mcp/incoming/<name>`, and
+nothing else. The request is read before git runs; a branch, a tag, a delete, a second path component
+or an odd capability is refused with 403 and no process starts, and no hook of the repository is run.
+Nothing is applied to a branch, the index or the working tree: the assistant reads the commits
+(`git_serve incoming`, then `git_log` / `git_diff` with `ref`) and takes them with `git_cherry_pick` or
+`git_merge`, which ask in the IDE as they always do. `git_serve discard` and `discard_all` delete refs of
+that namespace and no others.

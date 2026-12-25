@@ -1,6 +1,6 @@
 # Lazarus MCP Assistant
 
-An in-process MCP server for the [Lazarus IDE](https://www.lazarus-ide.org/). Installs as a standard Lazarus package and exposes 156 IDE tools over HTTP so any [MCP](https://modelcontextprotocol.io/)-capable AI assistant can read, edit, navigate, build, and inspect your project — without leaving the IDE.
+An in-process MCP server for the [Lazarus IDE](https://www.lazarus-ide.org/). Installs as a standard Lazarus package and exposes 159 IDE tools over HTTP so any [MCP](https://modelcontextprotocol.io/)-capable AI assistant can read, edit, navigate, build, and inspect your project — without leaving the IDE.
 
 The server runs inside the IDE, so it sees the open project, the editor buffers (also unsaved text), the compiler and the debugger. It listens on `127.0.0.1` by default and needs a bearer token. It changes files only inside the open project ([docs/write-scope.md](docs/write-scope.md)) and sends nothing on its own ([docs/privacy.md](docs/privacy.md)).
 
@@ -13,7 +13,7 @@ Any MCP client that supports Streamable HTTP can connect. Reported to work, as o
 > |---|---|---|
 > | **4.6** (the reference version) | passes | GTK2: passes |
 > | **4.8** (the `lazarus_4_8` tag, stable) | passes | GTK2: passes |
-> | **5.0RC1** (the `lazarus_5_0_RC1` tag) | passes | GTK3: passes (GTK2 is not usable with 5.0RC1 here) |
+> | **5.0RC2** (the `lazarus_5_0_RC2` tag) | passes | GTK3: passes (GTK2 was not usable with 5.0RC1 here and has not been tried with RC2) |
 >
 > **Not supported:** Lazarus trunk (4.99). It is known not to compile: the editor and
 > project interfaces differ. Known differences on 5.0RC1: [#29](https://github.com/tnt4brain/lazarus-mcp-assistant/issues/29).
@@ -38,7 +38,7 @@ Transport details: [ADR-001](docs/adr/0001-mcp-server-transport-and-lifecycle.md
 
 ## Tool reference
 
-156 tools, named `<category>_<action>` (in Claude Code: `mcp__lazarus-ide__<tool_name>`). Each has a title, a description
+159 tools, named `<category>_<action>` (in Claude Code: `mcp__lazarus-ide__<tool_name>`). Each has a title, a description
 and annotations: `readOnlyHint`, `destructiveHint` (only for changes that neither Ctrl+Z nor `form_history` can take back),
 `idempotentHint`. The full reference, with every tool, is in [docs/tools.md](docs/tools.md).
 
@@ -52,6 +52,7 @@ and annotations: `readOnlyHint`, `destructiveHint` (only for changes that neithe
 | `package_*` | Create, open, compile, install and edit packages and their dependencies |
 | `ide_*` | Ping, rebuild the IDE, messages, dialogs, tests, reports; `ide_show_markdown` shows a Markdown report in an IDE tab (tables, code in the editor's colours, alerts, folding `<details>` blocks) |
 | `git_*` | Status, diff, blame, log, commit, branches, checkout, stash, tags, remotes (fetch, pull, push), merge, rebase, cherry-pick, squash, conflict resolution, archive, and `git_serve` (hands the repository to one test machine) |
+| `help_*` | The CHM help books of Lazarus and FPC (rtl, fcl, lcl, ...): list them, search by name or words, read a page as text or walk the table of contents ([ADR-037](docs/adr/0037-reading-chm-help.md)) |
 
 Edits go through the editor buffer, so Ctrl+Z takes them back. Files created or changed outside the IDE are seen at once.
 Calls that take long (builds, test runs, program runs, git calls to a remote) report progress and can be cancelled ([ADR-036](docs/adr/0036-progress-and-cancellation.md)); only Claude Code was observed to use this. Some tools were renamed in 1.7.0; the old names work
@@ -82,7 +83,7 @@ the opening of projects to folders you list. Details, and what the limits do not
 
 ## Requirements
 
-- **Lazarus IDE** 4.6, 4.8 or 5.0RC1 (see the table at the top; trunk is not supported); macOS is not tested
+- **Lazarus IDE** 4.6, 4.8 or 5.0RC2 (see the table at the top; trunk is not supported); macOS is not tested
 - **Free Pascal Compiler** 3.2.2 (bundled with Lazarus)
 - **An MCP client** that supports Streamable HTTP (see the top of this page)
 
