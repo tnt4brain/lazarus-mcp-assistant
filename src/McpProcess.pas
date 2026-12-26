@@ -16,7 +16,7 @@ unit McpProcess;
 interface
 
 uses
-  SysUtils;
+  SysUtils, Process;
 
 type
   TMcpRunEnd = (
@@ -50,16 +50,38 @@ function McpRunCapture(const AExe: string; const AArgs: array of string;
 { Appends one argument to a list built for McpRunCapture. }
 procedure McpAddArg(var AArgs: TStringArray; const AArg: string);
 
+{ Closes the write end of a started child's standard input, so a child that reads
+  until end of input can finish.  Use it instead of TProcess.CloseInput: on FPC 3.3.1
+  that call does nothing once Proc.Input has been used (issue #45). }
+procedure McpCloseInput(AProc: TProcess);
+
 implementation
 
 uses
-  Classes, Process, McpProgress;
+  Classes, McpProgress;
 
 procedure McpAddArg(var AArgs: TStringArray; const AArg: string);
 begin
   SetLength(AArgs, Length(AArgs) + 1);
   AArgs[High(AArgs)] := AArg;
 end;
+
+procedure McpCloseInput(AProc: TProcess);
+{$IF FPC_FULLVERSION >= 30301}
+var
+  H : THandle;
+begin
+  { TIODescriptor.ResolveStream forgets the handle it wrapped in the stream, so
+    CloseInput has nothing left to close.  Close it here and tell the stream not to. }
+  H := AProc.Input.Handle;
+  AProc.Input.DontClose := True;
+  FileClose(H);
+end;
+{$ELSE}
+begin
+  AProc.CloseInput;
+end;
+{$ENDIF}
 
 function McpRunCapture(const AExe: string; const AArgs: array of string;
   const AWorkDir: string; out AOutput: string; out AExitCode: Integer;
@@ -136,7 +158,7 @@ begin
     try
       if AInput <> '' then
         Proc.Input.Write(AInput[1], Length(AInput));
-      Proc.CloseInput;
+      McpCloseInput(Proc);
     except
       on EStreamError do ;   { the child ended without reading it all; its output says why }
     end;
