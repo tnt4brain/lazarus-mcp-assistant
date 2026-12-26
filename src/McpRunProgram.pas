@@ -32,7 +32,7 @@ uses
   Classes, SysUtils, SyncObjs, process, pipes, jsonparser, Controls, Forms,
   LazIDEIntf, ProjectIntf, MacroIntf, LazFileUtils, LazUTF8,
   {$IFDEF UNIX} BaseUnix, {$ENDIF}
-  McpToolContext, McpHeapReport, McpProgress;
+  McpToolContext, McpHeapReport, McpProgress, McpProcess;
 
 const
   MaxBuffer = 256 * 1024;   { unread bytes kept per stream; the oldest are dropped }
@@ -149,7 +149,7 @@ begin
         FRun.FLock.Leave;
       end;
       try
-        FRun.FProc.CloseInput;
+        McpCloseInput(FRun.FProc);
       except
       end;
       Exit;

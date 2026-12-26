@@ -148,7 +148,7 @@ implementation
 
 uses
   {$IFDEF UNIX}UnixType,{$ENDIF}
-  sha1, base64, Process, zstream, McpTokens, McpUtils;
+  sha1, base64, Process, zstream, McpTokens, McpUtils, McpProcess;
 
 const
   MAX_CONNS        = 2;
@@ -752,7 +752,7 @@ begin
     Proc.Execute;
     if ABody <> '' then
       Proc.Input.Write(ABody[1], Length(ABody));
-    Proc.CloseInput;
+    McpCloseInput(Proc);
 
     if AAdvertise then Ctype := 'application/x-git-upload-pack-advertisement'
     else Ctype := 'application/x-git-upload-pack-result';
@@ -849,7 +849,7 @@ begin
     Proc.Execute;
     if ABody <> '' then
       Proc.Input.Write(ABody[1], Length(ABody));
-    Proc.CloseInput;
+    McpCloseInput(Proc);
 
     if AAdvertise then Ctype := 'application/x-git-receive-pack-advertisement'
     else Ctype := 'application/x-git-receive-pack-result';
