@@ -67,6 +67,7 @@ const
     '"target_cpu":{"type":"string","description":"Target CPU (e.g. x86_64, aarch64); empty string = host CPU"},' +
     '"output_dir":{"type":"string","description":"Unit output directory; macros like $(TargetOS) are expanded at build time"},' +
     '"custom_options":{"type":"string","description":"Custom compiler options string (REPLACES existing value; read project_get_settings first to preserve existing flags)"},' +
+    '"unit_search_path":{"type":"string","description":"Unit search path (Other unit files, -Fu), directories separated by semicolons, relative to the project folder or absolute (REPLACES the existing value; read project_get_settings first). Use this rather than -Fu in custom_options: the compiler honours both, but the IDE''s code tools (event handlers, find declaration) see only this one"},' +
     '"debug_info":{"type":"string","description":"Debug information (-g): none, dwarf3, dwarf2, dwarf2set, stabs or auto. The FpDebug debugger (debug_run) needs a dwarf format; rebuild afterwards"},' +
     '"build_mode":{"type":"string","description":"Make this build mode the active one (name as listed in build_modes of project_get_settings). Applied first: target_os, widgetset, the switches and the other settings in the same call change this mode. The other modes keep theirs"},' +
     '"icon":{"type":"string","description":"Application icon: the path of a Windows .ico file (relative to the project folder), \"default\" for the IDE''s icon, or \"none\" to remove it. Stored in the project and written next to it as <project>.ico at the next build"},' +
@@ -1456,6 +1457,7 @@ begin
           if Assigned(Proj.LazCompilerOptions) then
           begin
             Obj.Add('custom_options', Proj.LazCompilerOptions.CustomOptions);
+            Obj.Add('unit_search_path', Proj.LazCompilerOptions.OtherUnitFiles);
             Obj.Add('output_dir',     Proj.LazCompilerOptions.UnitOutputDirectory);
             Obj.Add('target_os',      Proj.LazCompilerOptions.TargetOS);
           end;
@@ -1555,6 +1557,8 @@ begin
           Proj.LazCompilerOptions.UnitOutputDirectory := Ctx.Params.Get('output_dir',     '');
         if Ctx.Params.Find('custom_options') <> nil then
           Proj.LazCompilerOptions.CustomOptions       := Ctx.Params.Get('custom_options', '');
+        if Ctx.Params.Find('unit_search_path') <> nil then
+          Proj.LazCompilerOptions.OtherUnitFiles      := Ctx.Params.Get('unit_search_path', '');
         if Ctx.Params.Find('debug_info') <> nil then
         begin
           Proj.LazCompilerOptions.GenerateDebugInfo := DbgGen;
@@ -1574,6 +1578,7 @@ begin
         Obj.Add('target_cpu',     Proj.LazCompilerOptions.TargetCPU);
         Obj.Add('output_dir',     Proj.LazCompilerOptions.UnitOutputDirectory);
         Obj.Add('custom_options', Proj.LazCompilerOptions.CustomOptions);
+        Obj.Add('unit_search_path', Proj.LazCompilerOptions.OtherUnitFiles);
         Obj.Add('widgetset',          EffectiveWidgetset);
         Obj.Add('widgetset_override', WidgetsetOverride(TProject(Proj)));
         Obj.Add('debug_info', DebugInfoName(Proj.LazCompilerOptions));

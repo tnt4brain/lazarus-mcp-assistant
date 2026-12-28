@@ -28,6 +28,9 @@ type
     procedure HandleRequest(Sender: TObject;
                             var ARequest  : TFPHTTPConnectionRequest;
                             var AResponse : TFPHTTPConnectionResponse);
+    procedure HandleRequestBody(Sender: TObject;
+                            var ARequest  : TFPHTTPConnectionRequest;
+                            var AResponse : TFPHTTPConnectionResponse);
     { AClientId: the caller's identity (McpDebugLease).  ANewSession is set
       by initialize to the session id to return in Mcp-Session-Id. }
     function  HandleRPC(const Body, AClientId: string; out ANewSession: string): string;
@@ -349,7 +352,24 @@ end;
 
 { the HTTP server's request event: the signature is fixed, Sender is not needed }
 {$PUSH}{$WARN 5024 OFF}
+{ Every connection has its own thread, and FPC does not free a managed thread
+  variable when its thread ends: the last request's token strings stayed behind
+  as a leak report (heaptrc) at the IDE's exit.  Clear them when the request is
+  done. }
 procedure TMcpServerThread.HandleRequest(Sender: TObject;
+  var ARequest  : TFPHTTPConnectionRequest;
+  var AResponse : TFPHTTPConnectionResponse);
+begin
+  try
+    HandleRequestBody(Sender, ARequest, AResponse);
+  finally
+    GAuthTokenId   := '';
+    GAuthTokenName := '';
+    GAuthBearer    := '';
+  end;
+end;
+
+procedure TMcpServerThread.HandleRequestBody(Sender: TObject;
   var ARequest  : TFPHTTPConnectionRequest;
   var AResponse : TFPHTTPConnectionResponse);
 var

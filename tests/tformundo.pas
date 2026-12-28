@@ -35,6 +35,8 @@ type
     procedure TestAnchorSideKept;
     procedure TestAnchorSideSet;
     procedure TestCreateEventHandler;
+    procedure TestAddPage;
+    procedure TestAddPageNeedsPageControl;
     procedure TestMenu;
     procedure TestGetMenuNames;
     procedure TestDeleteUndoKeepsPosition;
@@ -330,6 +332,47 @@ begin
   T := Call('form_history', ',"action":"undo"');
   CheckFalse(IsError(T), T);
   CheckEquals(0, Pos('OnEnter', Lfm('btnOK')), 'undo unassigns the event');
+end;
+
+procedure TTestFormUndo.TestAddPage;
+{ Issue from a user: form_add_component with a TTabSheet opened the IDE's "Error moving
+  component" dialog and left the tool waiting for it.  A page is made by the page control. }
+var
+  T, L : string;
+begin
+  T := Call('form_add_component', ',"class_name":"TPageControl","name":"pcMain","width":300,"height":200');
+  CheckFalse(IsError(T), T);
+  T := Call('form_add_component', ',"class_name":"TTabSheet","parent_name":"pcMain","name":"tsProps",' +
+            '"properties":{"Caption":"Props"}');
+  CheckFalse(IsError(T), 'a page is added: ' + T);
+  CheckEquals(0, Pos('waiting for an answer', T), 'no dialog: ' + T);
+  L := Lfm;
+  CheckTrue(Pos('object tsProps: TTabSheet', L) > 0, 'the page is on the form: ' + L);
+  CheckTrue(Pos('Caption = ''Props''', L) > 0, 'with its caption: ' + L);
+  { a second page, and a control on the first }
+  T := Call('form_add_component', ',"class_name":"TTabSheet","parent_name":"pcMain","name":"tsMore"');
+  CheckFalse(IsError(T), T);
+  T := Call('form_add_component', ',"class_name":"TLabel","parent_name":"tsProps","name":"lblIn"');
+  CheckFalse(IsError(T), 'a control goes on the page: ' + T);
+  L := Lfm;
+  CheckTrue(Pos('object tsMore: TTabSheet', L) > 0, L);
+  CheckTrue(Pos('object lblIn: TLabel', L) > 0, L);
+  { one undo step takes the label away, the pages stay }
+  T := Call('form_history', ',"action":"undo"');
+  CheckFalse(IsError(T), T);
+  CheckEquals(0, Pos('lblIn', Lfm), 'the label is undone');
+end;
+
+procedure TTestFormUndo.TestAddPageNeedsPageControl;
+{ A page needs a page control: refused with a message, no dialog, nothing added. }
+var
+  T : string;
+begin
+  T := Call('form_add_component', ',"class_name":"TTabSheet","name":"tsLost"');
+  CheckTrue(IsError(T), 'refused: ' + T);
+  CheckTrue(Pos('TPageControl', T) > 0, 'the message says what to do: ' + T);
+  CheckEquals(0, Pos('waiting for an answer', T), 'no dialog: ' + T);
+  CheckEquals(0, Pos('tsLost', Lfm), 'nothing added');
 end;
 
 procedure TTestFormUndo.TestMenu;

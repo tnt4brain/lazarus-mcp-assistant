@@ -125,14 +125,14 @@ const
     'debug_get_output|g', 'ide_get_exceptions|g');
 
   { tool|argument }
-  NOTPATH : array[0..15] of string = (
+  NOTPATH : array[0..16] of string = (
     'git_diff|path', 'git_diff|active_file', 'git_add|paths', 'git_archive|paths',
     'git_stash|paths', 'git_checkout|target', 'git_reset|target', 'package_get_info|files',
     'git_serve|remote_dir',
     'project_open|unit_paths', 'package_set_settings|unit_output_dir',
     'package_set_settings|unit_search_path', 'package_set_settings|include_path',
     'package_set_settings|usage_unit_path', 'package_set_settings|usage_include_path',
-    'project_set_settings|output_dir');
+    'project_set_settings|output_dir', 'project_set_settings|unit_search_path');
 
 function Field(const S: string; N: Integer): string;
 var

@@ -239,6 +239,9 @@ begin
     GetPropList(AObj.ClassInfo, [tkClass], List);
     for I := 0 to Count - 1 do
     begin
+      { reading a menu item's Bitmap makes the LCL create one: never a component, so
+        do not read it (an empty bitmap for every item of the form was left behind) }
+      if (AObj is TMenuItem) and SameText(List^[I]^.Name, 'Bitmap') then Continue;
       V := GetObjectProp(AObj, List^[I]);
       if V = nil then Continue;
       if V is TComponent then

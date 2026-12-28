@@ -42,6 +42,7 @@ type
     procedure TestEditorFileDeletedAndCreatedAgain;
     procedure TestProjectGetSettings;
     procedure TestProjectSwitchesRefused;
+    procedure TestProjectUnitSearchPath;
     procedure TestProjectOpenAlreadyOpen;
     procedure TestPackageGetInfo;
     procedure TestPackageFindUnit;
@@ -859,6 +860,35 @@ begin
   T := Call('project_set_settings', '{"use_manifest":"yes"}');
   CheckTrue(Pos('TOOL ERROR', T) = 1, 'use_manifest must be a boolean: ' + T);
   CheckEquals(Before, Call('project_get_settings', '{}'), 'nothing changed');
+end;
+
+procedure TTestToolSmoke.TestProjectUnitSearchPath;
+{ Issue from a user: no tool set the unit search path (-Fu in custom_options is not seen
+  by the IDE's code tools).  Set, read back, and put the old value back. }
+var
+  Before, T, Old : string;
+  D              : TJSONData;
+begin
+  Before := Call('project_get_settings', '{}');
+  if Pos('TOOL ERROR', Before) = 1 then
+    Ignore('no project open: ' + Before);
+  D := GetJSON(Before);
+  try
+    CheckTrue(TJSONObject(D).IndexOfName('unit_search_path') >= 0, 'reported: ' + Before);
+    Old := TJSONObject(D).Get('unit_search_path', '');
+  finally
+    D.Free;
+  end;
+  try
+    T := Call('project_set_settings', '{"unit_search_path":"mcp_probe_a;mcp_probe_b"}');
+    CheckNoError(Self, 'project_set_settings', T);
+    CheckTrue(Pos('mcp_probe_a;mcp_probe_b', T) > 0, 'the answer shows it: ' + T);
+    T := Call('project_get_settings', '{}');
+    CheckTrue(Pos('mcp_probe_a;mcp_probe_b', T) > 0, 'read back: ' + T);
+  finally
+    Call('project_set_settings', '{"unit_search_path":' + JsonStr(Old) + '}');
+  end;
+  CheckEquals(Before, Call('project_get_settings', '{}'), 'the project is as it was');
 end;
 
 procedure TTestToolSmoke.TestProjectOpenAlreadyOpen;
