@@ -30,9 +30,9 @@ implementation
 uses
   Classes, SysUtils, Math, StrUtils,
   LazIDEIntf, SrcEditorIntf, LazFileUtils,
-  Controls, Forms, Menus, ActnList, LCLProc, FormEditingIntf, ComponentEditors,
+  Controls, Forms, Menus, ActnList, ComCtrls, LCLProc, FormEditingIntf, ComponentEditors,
   TypInfo, LResources,
-  ComponentReg, PropEdits,
+  ComponentReg, PropEdits, CodeToolManager, CodeCache,
   fpjson, jsonparser,
   McpToolContext, McpToolHelpers;
 
@@ -803,6 +803,40 @@ begin
   Result := ADesigner.LookupRoot.FindComponent(AName);
 end;
 
+{ A new page at the end of a page control, made the way the designer's "Add page"
+  does (TTabControlComponentEditor.DoAddPage): the control creates the page, then
+  it gets a unique name and the form hears about it. }
+function AddPageToControl(ADesigner: TComponentEditorDesigner;
+  AControl: TCustomTabControl): TComponent;
+var
+  Page    : TCustomPage;
+  NewName : string;
+begin
+  AControl.Pages.Add('');
+  Page    := AControl.CustomPage(AControl.PageCount - 1);
+  NewName := ADesigner.CreateUniqueComponentName(Page.ClassName);
+  Page.Caption := NewName;
+  Page.Name    := NewName;
+  AControl.PageIndex := AControl.PageCount - 1;
+  GlobalDesignHook.PersistentAdded(Page, True);
+  Result := Page;
+end;
+
+{ The IDE answers a failed method lookup with "Unable to find method. Please fix
+  the error shown in the message window", but the error is not in the message
+  window the tools read.  CodeTools still holds it: add it to the tool result
+  (e.g. "unit not found: fpyaml.data" when a search path is missing). }
+function CodeToolsNote: string;
+begin
+  Result := '';
+  if CodeToolBoss.ErrorMessage = '' then Exit;
+  Result := ' [CodeTools: ' + CodeToolBoss.ErrorMessage;
+  if Assigned(CodeToolBoss.ErrorCode) then
+    Result := Result + Format(' (%s %d:%d)', [ExtractFileName(CodeToolBoss.ErrorCode.Filename),
+      CodeToolBoss.ErrorLine, CodeToolBoss.ErrorColumn]);
+  Result := Result + ']';
+end;
+
 { The names of the menus (TMainMenu, TPopupMenu) on a form, for the messages that
   ask for a menu and for the one-menu default of form_get_menu. }
 function MenuNamesOf(ARoot: TComponent): TStringList;
@@ -999,7 +1033,7 @@ begin
             end;
           end;
         except
-          on E: Exception do Err := E.Message;
+          on E: Exception do Err := E.Message + CodeToolsNote;
         end;
         if Err <> '' then
         begin
@@ -1120,52 +1154,58 @@ var
   L, T : Integer;
 begin
   Result := TJSONObject.Create;
-  Result.Add('name',  AComp.Name);
-  Result.Add('class', AComp.ClassName);
-  if AComp is TControl then
-  begin
-    C := TControl(AComp);
-    if Assigned(C.Parent) then
-      Result.Add('parent', C.Parent.Name)
+  try
+    Result.Add('name',  AComp.Name);
+    Result.Add('class', AComp.ClassName);
+    if AComp is TControl then
+    begin
+      C := TControl(AComp);
+      if Assigned(C.Parent) then
+        Result.Add('parent', C.Parent.Name)
+      else
+        Result.Add('parent', '');
+      Result.Add('left',    C.Left);
+      Result.Add('top',     C.Top);
+      Result.Add('width',   C.Width);
+      Result.Add('height',  C.Height);
+      Result.Add('align',   GetEnumName(TypeInfo(TAlign), Ord(C.Align)));
+      if IsPublishedProp(C, 'Anchors') then   { a page of a page control has none }
+        Result.Add('anchors', GetSetProp(C, 'Anchors', True));
+      Result.Add('visible', C.Visible);
+      if IsPublishedProp(C, 'Caption') then
+        Result.Add('caption', GetStrProp(C, 'Caption'))
+      else if IsPublishedProp(C, 'Text') then
+        Result.Add('text', GetStrProp(C, 'Text'));
+      if (C is TWinControl) and IsPublishedProp(C, 'TabOrder') then
+        Result.Add('tab_order', TWinControl(C).TabOrder);
+    end
+    else if AComp is TContainedAction then
+    begin
+      Result.Add('action', True);
+      if Assigned(TContainedAction(AComp).ActionList) then
+        Result.Add('action_list', TContainedAction(AComp).ActionList.Name)
+      else
+        Result.Add('action_list', '');
+      Result.Add('caption',  ActionCaption(TContainedAction(AComp)));
+      Result.Add('category', TContainedAction(AComp).Category);
+    end
+    else if AComp is TMenuItem then
+    begin
+      { menu items have no position; form_get_menu shows the tree }
+      Result.Add('menu_item', True);
+      Result.Add('parent',  MenuParentName(TMenuItem(AComp)));
+      Result.Add('caption', TMenuItem(AComp).Caption);
+    end
     else
-      Result.Add('parent', '');
-    Result.Add('left',    C.Left);
-    Result.Add('top',     C.Top);
-    Result.Add('width',   C.Width);
-    Result.Add('height',  C.Height);
-    Result.Add('align',   GetEnumName(TypeInfo(TAlign), Ord(C.Align)));
-    Result.Add('anchors', GetSetProp(C, 'Anchors', True));
-    Result.Add('visible', C.Visible);
-    if IsPublishedProp(C, 'Caption') then
-      Result.Add('caption', GetStrProp(C, 'Caption'))
-    else if IsPublishedProp(C, 'Text') then
-      Result.Add('text', GetStrProp(C, 'Text'));
-    if (C is TWinControl) and IsPublishedProp(C, 'TabOrder') then
-      Result.Add('tab_order', TWinControl(C).TabOrder);
-  end
-  else if AComp is TContainedAction then
-  begin
-    Result.Add('action', True);
-    if Assigned(TContainedAction(AComp).ActionList) then
-      Result.Add('action_list', TContainedAction(AComp).ActionList.Name)
-    else
-      Result.Add('action_list', '');
-    Result.Add('caption',  ActionCaption(TContainedAction(AComp)));
-    Result.Add('category', TContainedAction(AComp).Category);
-  end
-  else if AComp is TMenuItem then
-  begin
-    { menu items have no position; form_get_menu shows the tree }
-    Result.Add('menu_item', True);
-    Result.Add('parent',  MenuParentName(TMenuItem(AComp)));
-    Result.Add('caption', TMenuItem(AComp).Caption);
-  end
-  else
-  begin
-    GetComponentLeftTopOrDesignInfo(AComp, L, T);
-    Result.Add('non_visual', True);
-    Result.Add('left', L);
-    Result.Add('top',  T);
+    begin
+      GetComponentLeftTopOrDesignInfo(AComp, L, T);
+      Result.Add('non_visual', True);
+      Result.Add('left', L);
+      Result.Add('top',  T);
+    end;
+  except
+    Result.Free;   { whatever raised: do not leave the half-built object behind }
+    raise;
   end;
 end;
 
@@ -2182,8 +2222,24 @@ begin
           end;
           ParentComp := Root;
         end;
-        NewComp := FormEditingHook.CreateComponent(ParentComp, NewClass,
-          NewUnit, ALeft, ATop, AWidth, AHeight, False);
+        if NewClass.InheritsFrom(TCustomPage) then
+        begin
+          { A page is not dropped on a form: the page control makes it, as the
+            designer's "Add page" does.  CreateComponent would end in the IDE's
+            "Error moving component" dialog. }
+          if not (ParentComp is TCustomTabControl) then
+          begin
+            Ctx.Error  := True;
+            Ctx.Result := NewCompClass + ' is a page: parent_name must be a ' +
+                          'TPageControl (or another tab control)';
+            Exit;
+          end;
+          NewComp := AddPageToControl(TComponentEditorDesigner(Designer),
+            TCustomTabControl(ParentComp));
+        end
+        else
+          NewComp := FormEditingHook.CreateComponent(ParentComp, NewClass,
+            NewUnit, ALeft, ATop, AWidth, AHeight, False);
         if NewComp = nil then
         begin
           Ctx.Error  := True;
@@ -2194,7 +2250,8 @@ begin
           TContainedAction(NewComp).ActionList := ActList;
         { What the designer does after a palette drop: the IDE adds the class
           field, the unit to the uses clause and the package dependency. }
-        GlobalDesignHook.PersistentAdded(NewComp, False);
+        if not (NewComp is TCustomPage) then
+          GlobalDesignHook.PersistentAdded(NewComp, False);
         Designer.Modified;
         Obj := TJSONObject.Create;
         NameProps := TJSONObject.Create;
@@ -2439,7 +2496,7 @@ begin
             if Assigned(Ed) then
               Ed.SetValue(HandlerName);
           except
-            on E: Exception do Err := E.Message;
+            on E: Exception do Err := E.Message + CodeToolsNote;
           end;
         finally
           Pool.Free;
