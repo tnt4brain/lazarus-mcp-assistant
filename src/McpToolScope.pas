@@ -51,7 +51,7 @@ implementation
 
 const
   { tool, argument, use }
-  PATHS : array[0..123] of string = (
+  PATHS : array[0..124] of string = (
     { ---- reads ---- }
     'code_find_declaration|file|R', 'code_find_descendants|file|R', 'code_find_overrides|file|R',
     'code_find_references|file|R', 'code_find_unused|file|R', 'code_get_identifier_info|file|R',
@@ -70,7 +70,8 @@ const
     'project_search|directory|R',
     'git_branches|work_dir|R', 'git_log|work_dir|R', 'git_status|work_dir|R',
     'git_diff|work_dir|R', 'git_blame|file|R', 'git_archive|work_dir|R',
-    'package_compile|lpk_path|R', 'project_clean|lpk_path|R', 'package_install|lpk_path|R',
+    'package_compile|lpk_path|R', 'project_build|project_file|R', 'project_clean|lpk_path|R',
+    'package_install|lpk_path|R',
     'package_uninstall|lpk_path|R', 'ide_run_tests|test_project|R',
     'debug_set_breakpoint|file|R', 'debug_remove_breakpoint|file|R', 'debug_run_to_line|file|R',
     'editor_save|file|R', 'editor_close|file|R', 'editor_revert|file|R',

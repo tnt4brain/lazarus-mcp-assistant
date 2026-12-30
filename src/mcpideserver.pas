@@ -45,6 +45,8 @@ type
     function  HandleToolsCallCore(ID: TJSONData; Params: TJSONObject;
                                   const AClientId: string; out AToolErr: Boolean;
                                   out AToolText: string): string;
+    { The open project's folder, '' when there is none }
+    function  ActiveProjectDir(const AClientId: string): string;
     { Run a tool on the IDE main thread; safe to call from any request thread. }
     function  CallOnMain(const AToolName: string; AParams: TJSONObject;
                          const AClientId: string; out AErr: Boolean): string;
@@ -1469,6 +1471,24 @@ begin
   end;
 end;
 
+function TMcpServerThread.ActiveProjectDir(const AClientId: string): string;
+var
+  Text    : string;
+  Err     : Boolean;
+  DirData : TJSONData;
+begin
+  Result := '';
+  Text := CallOnMain('project_get_directory', nil, AClientId, Err);
+  if Err or (Text = '') then Exit;
+  DirData := GetJSON(Text);
+  try
+    if DirData is TJSONObject then
+      Result := TJSONObject(DirData).Get('directory', '');
+  finally
+    DirData.Free;
+  end;
+end;
+
 function TMcpServerThread.HandleToolsCallCore(ID: TJSONData;
   Params: TJSONObject; const AClientId: string; out AToolErr: Boolean;
   out AToolText: string): string;
@@ -1486,6 +1506,7 @@ var
   Text        : string;
   ResolvedLpi : string;
   RunSuite    : string;
+  MaxOut      : Integer;
   RunEnv      : TJSONObject;
   DirData     : TJSONData;
   PkgArgs     : TJSONObject;
@@ -1562,6 +1583,12 @@ begin
         end;
       end;
     end;
+    'project_build':
+      if Assigned(Args) and (Args.Get('project_file', '') <> '') then
+        { another project, built with lazbuild on this thread: the open project stays as it is }
+        Text := McpBuildProjectFile(Args.Get('project_file', ''), ActiveProjectDir(AClientId), Err)
+      else
+        Text := CallOnMain(ToolName, Args, AClientId, Err, Images);
     'project_run':
     begin
       { the IDE builds and starts the program on the main thread; the wait for its
@@ -1569,7 +1596,7 @@ begin
       Text := CallOnMain(ToolName, Args, AClientId, Err);
       if not Err then
         if Assigned(Args) then
-          Text := McpRunFinish(Text, Args.Get('timeout_s', 10))
+          Text := McpRunFinish(Text, Args.Get('timeout_s', 10), Args.Get('max_output_lines', 0))
         else
           Text := McpRunFinish(Text, 10);
     end;
@@ -1630,6 +1657,8 @@ begin
       if not Err then
       begin
         RunSuite := IfThen(Assigned(Args), Args.Get('suite', ''), '');
+        MaxOut   := 0;
+        if Assigned(Args) then MaxOut := Args.Get('max_output_lines', 0);
         RunEnv   := nil;
         if Assigned(Args) and (Args.Find('env') is TJSONObject) then
           RunEnv := TJSONObject(Args.Find('env'));
@@ -1637,7 +1666,8 @@ begin
         Err  := Text <> '';
         if not Err then
           Text := McpRunTests(ResolvedLpi,
-            IfThen(Assigned(Args), Args.Get('junit_out', ''), ''), RunSuite, RunEnv, Err);
+            IfThen(Assigned(Args), Args.Get('junit_out', ''), ''), RunSuite, RunEnv, Err,
+            MaxOut);
       end;
     end;
   else

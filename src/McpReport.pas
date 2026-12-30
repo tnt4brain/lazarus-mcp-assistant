@@ -37,6 +37,11 @@ function McpReportPart(const ATitle, ABody: string; AFenced, AShrink: Boolean): 
 { The last N lines of AText (a closing line break is not a line). }
 function McpTailLines(const AText: string; N: Integer): string;
 
+{ The output budget of the run tools: the last N lines of AText and how many earlier lines were
+  left out.  N <= 0 is no limit, and a text of no more than N lines comes back exactly as it was
+  (AOmitted 0). }
+function McpCapLines(const AText: string; N: Integer; out AOmitted: Integer): string;
+
 { The last N lines of a file; reads at most the last megabyte.  ANote is ''
   or says why there is no text (absent, unreadable). }
 function McpReadTail(const AFile: string; N: Integer; out ANote: string): string;
@@ -90,6 +95,23 @@ begin
   finally
     L.Free;
   end;
+end;
+
+function McpCapLines(const AText: string; N: Integer; out AOmitted: Integer): string;
+var
+  L : TStringList;
+begin
+  AOmitted := 0;
+  Result   := AText;
+  if N <= 0 then Exit;
+  L := SplitLines(AText);
+  try
+    if L.Count <= N then Exit;
+    AOmitted := L.Count - N;
+  finally
+    L.Free;
+  end;
+  Result := McpTailLines(AText, N);
 end;
 
 function McpReadTail(const AFile: string; N: Integer; out ANote: string): string;

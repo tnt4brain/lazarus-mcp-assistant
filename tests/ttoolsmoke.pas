@@ -43,6 +43,8 @@ type
     procedure TestProjectGetSettings;
     procedure TestProjectSwitchesRefused;
     procedure TestProjectUnitSearchPath;
+    procedure TestProjectBuildOfAnotherProject;
+    procedure TestProjectFileOnlyForTheBuild;
     procedure TestProjectOpenAlreadyOpen;
     procedure TestPackageGetInfo;
     procedure TestPackageFindUnit;
@@ -889,6 +891,44 @@ begin
     Call('project_set_settings', '{"unit_search_path":' + JsonStr(Old) + '}');
   end;
   CheckEquals(Before, Call('project_get_settings', '{}'), 'the project is as it was');
+end;
+
+procedure TTestToolSmoke.TestProjectBuildOfAnotherProject;
+{ project_build with project_file builds that .lpi with lazbuild and leaves the open project alone:
+  its directory and settings are the same afterwards. }
+var
+  Lpi, DirBefore, SetBefore, T : string;
+begin
+  Lpi := TestsDir + 'debuggee' + PathDelim + 'mcpdebuggee.lpi';
+  CheckTrue(FileExists(Lpi), 'the fixture exists: ' + Lpi);
+  DirBefore := Call('project_get_directory', '{}');
+  SetBefore := Call('project_get_settings', '{}');
+
+  T := Call('project_build', '{"project_file":' + JsonStr(Lpi) + '}');
+  CheckNoError(Self, 'project_build', T);
+  CheckTrue(Pos('"success":true', T) > 0, 'built: ' + T);
+  CheckTrue(Pos('lazbuild', T) > 0, 'by lazbuild: ' + T);
+  CheckEquals(DirBefore, Call('project_get_directory', '{}'), 'the open project is the same');
+  CheckEquals(SetBefore, Call('project_get_settings', '{}'), 'its settings are the same');
+
+  { what is not a project file to build }
+  T := Call('project_build', '{"project_file":"no/such/other.lpi"}');
+  CheckTrue(Pos('TOOL ERROR', T) = 1, 'a missing file is an error: ' + T);
+  CheckTrue(Pos('not found', T) > 0, 'says so: ' + T);
+  T := Call('project_build', '{"project_file":' + JsonStr(ChangeFileExt(Lpi, '.lpr')) + '}');
+  CheckTrue((Pos('TOOL ERROR', T) = 1) and (Pos('.lpi', T) > 0), 'only a .lpi: ' + T);
+end;
+
+procedure TTestToolSmoke.TestProjectFileOnlyForTheBuild;
+{ The IDE runs and debugs its open project only, and a hidden project switch is not wanted:
+  project_run and debug_run do not take project_file (project_open is the way to switch). }
+var
+  T : string;
+begin
+  T := Call('project_run', '{"project_file":"x.lpi","timeout_s":0}');
+  CheckTrue((Pos('TOOL ERROR', T) = 1) and (Pos('project_file', T) > 0), 'project_run: ' + T);
+  T := Call('debug_run', '{"project_file":"x.lpi"}');
+  CheckTrue((Pos('TOOL ERROR', T) = 1) and (Pos('project_file', T) > 0), 'debug_run: ' + T);
 end;
 
 procedure TTestToolSmoke.TestProjectOpenAlreadyOpen;
