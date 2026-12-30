@@ -29,7 +29,11 @@ uses
 
 const
   SCHEMA_BUILD_PROJECT =
-    '{"type":"object","properties":{}}';
+    '{"type":"object","properties":{' +
+    '"project_file":{"type":"string","description":"Another .lpi (absolute, or relative to the ' +
+    'open project''s folder) to build with lazbuild, as a separate step: the open project, its ' +
+    'editors and its messages stay as they are. The answer is the lazbuild one (method, success, ' +
+    'errors, output). Only the build takes it: project_run and debug_run work on the open project"}}}';
 
   SCHEMA_RUN_PROJECT =
     '{"type":"object","properties":{"args":{"type":"string",' +
@@ -40,7 +44,10 @@ const
     '"keep_stdin_open":{"type":"boolean","description":"Leave stdin open, to be fed with ' +
     'project_run_input"},' +
     '"timeout_s":{"type":"integer","description":"Seconds to wait (0..300, default 10; 0 = answer at once, ' +
-    'the program keeps running) for the program to end before answering"}}}';
+    'the program keeps running) for the program to end before answering"},' +
+    '"max_output_lines":{"type":"integer","description":"Keep only the last N lines of ' +
+    'stdout and of stderr (the lines before them are dropped, counted in omitted_stdout_lines and ' +
+    'omitted_stderr_lines). Default and 0: all of it"}}}';
 
   SCHEMA_COMPILE_PLUGIN =
     '{"type":"object","properties":{"lpk_path":{"type":"string",' +
@@ -60,7 +67,11 @@ const
     'relative to the project directory. Default: the MCP Assistant plugin''s own tests, NOT the open project''s"},' +
     '"junit_out":{"type":"string","description":"Absolute path to also write JUnit XML to"},' +
     '"suite":{"type":"string","description":"Run only this test class or Class.Test (FPCUnit --suite=) instead of all"},' +
-    '"env":{"type":"object","additionalProperties":{"type":"string"},"description":"Environment variables for the test program, added to the IDE''s (for example {\"MCP_DEBUG_TESTS\":\"1\"})"}}}';
+    '"env":{"type":"object","additionalProperties":{"type":"string"},"description":"Environment variables for the test program, added to the IDE''s (for example {\"MCP_DEBUG_TESTS\":\"1\"})"},' +
+    '"max_output_lines":{"type":"integer","description":"Keep only the last N lines of the ' +
+    'output (the failure list and the summary are at its end); the lines before them are dropped and ' +
+    'counted in omitted_output_lines. The counts (total, failures...) are read from the whole output. ' +
+    'Default and 0: all of it"}}}';
 
   SCHEMA_GET_COMPILER_ERRORS =
     '{"type":"object","properties":{}}';

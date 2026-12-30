@@ -25,6 +25,7 @@ type
   published
     procedure TestFR006ToolsInList;
     procedure TestRunTestsSchemaNotReplaceText;
+    procedure TestOutputBudgetInTheSchemas;
     procedure TestSearchComponentsReturnsArray;
     procedure TestGetMessagesReturnsStructure;
     procedure TestGetMessagesSkipOwn;
@@ -147,6 +148,44 @@ begin
       'ide_run_tests schema must contain test_project (not editor_replace_range schema)');
     CheckTrue(Props.Find('start_line') = nil,
       'ide_run_tests schema must NOT contain start_line (editor_replace_range field)');
+  finally
+    Tools.Free;
+  end;
+end;
+
+{ The output budget is in the schema of exactly the three tools that return a program's or a test run's
+  output, as an integer. }
+procedure TTestProjectTools.TestOutputBudgetInTheSchemas;
+const
+  WITH_BUDGET : array[0..2] of string = ('project_run', 'project_run_output', 'ide_run_tests');
+var
+  Tools : TJSONArray;
+  I     : Integer;
+  Props : TJSONObject;
+  P     : TJSONObject;
+  Name  : string;
+  Found : Integer;
+begin
+  Tools := GetToolsArray;
+  try
+    Found := 0;
+    for I := 0 to Tools.Count - 1 do
+    begin
+      Name  := TJSONObject(Tools[I]).Get('name', '');
+      Props := TJSONObject(TJSONObject(TJSONObject(Tools[I]).Find('inputSchema')).Find('properties'));
+      P     := nil;
+      if Assigned(Props) then P := TJSONObject(Props.Find('max_output_lines'));
+      if (Name = WITH_BUDGET[0]) or (Name = WITH_BUDGET[1]) or (Name = WITH_BUDGET[2]) then
+      begin
+        Inc(Found);
+        CheckTrue(Assigned(P), Name + ' takes max_output_lines');
+        if Assigned(P) then
+          CheckEquals('integer', P.Get('type', ''), Name + ': an integer');
+      end
+      else
+        CheckFalse(Assigned(P), Name + ' has no output to cut');
+    end;
+    CheckEquals(3, Found, 'all three tools listed');
   finally
     Tools.Free;
   end;

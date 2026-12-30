@@ -24,15 +24,21 @@ function McpRunLazbuild(const LpkPath: string; out IsError: Boolean;
 function McpLazbuildJSON(const LpkPath: string; out IsError: Boolean;
   AClean: Boolean = False): string;
 
+{ project_build with project_file: lazbuild on that .lpi (relative to AProjDir), as McpLazbuildJSON
+  answers.  The open project is not touched.  An error text, IsError, when it is not an existing
+  .lpi. }
+function McpBuildProjectFile(const AFile, AProjDir: string; out IsError: Boolean): string;
+
 { '' when ASuite and AEnv of ide_run_tests are usable, else what is wrong with them. }
 function McpTestArgsError(const ASuite: string; AEnv: TJSONObject): string;
 
 { Compile and run the FPCUnit test project at ResolvedLpi (must be non-empty
   and fully resolved by the caller).  ASuite runs one suite or test (--suite=)
   instead of all; AEnv (name: string value) is added to the program's
-  environment.  AEnv may be nil. }
+  environment.  AEnv may be nil.  AMaxLines > 0 shows only the last AMaxLines lines of the
+  output (omitted_output_lines says how many were left out); the counts are read from all of it. }
 function McpRunTests(const ResolvedLpi, JUnitOut, ASuite: string; AEnv: TJSONObject;
-  out IsError: Boolean): string;
+  out IsError: Boolean; AMaxLines: Integer = 0): string;
 
 type
   { Fills ALines with the text of an open editor and returns True; False
@@ -94,7 +100,7 @@ implementation
 
 uses
   LazIDEIntf, ProjectIntf, PackageIntf, MacroIntf, SrcEditorIntf, McpUtils,
-  McpLimitedMode, McpProcess, McpProgress, McpMessages, IDEExternToolIntf, Forms;
+  McpLimitedMode, McpProcess, McpProgress, McpMessages, McpReport, IDEExternToolIntf, Forms;
 
 procedure AddRoot(ARoots: TStrings; const ADir: string);
 var
@@ -603,12 +609,14 @@ begin
 end;
 
 function McpRunTests(const ResolvedLpi, JUnitOut, ASuite: string; AEnv: TJSONObject;
-  out IsError: Boolean): string;
+  out IsError: Boolean; AMaxLines: Integer): string;
 var
   LazbuildExe : string;
   TestExe     : string;
   BuildOut    : string;
   RunOut      : string;
+  ShownOut    : string;
+  Omitted     : Integer;
   Args        : TStringArray = nil;
   Env         : TStringArray = nil;
   Code        : Integer;
@@ -645,7 +653,10 @@ begin
     try
       Obj.Add('compiled', False);
       Obj.Add('run',      False);
-      Obj.Add('output',   BuildOut);
+      ShownOut := McpCapLines(BuildOut, AMaxLines, Omitted);
+      Obj.Add('output',   ShownOut);
+      if Omitted > 0 then
+        Obj.Add('omitted_output_lines', Omitted);
       Result := Obj.AsJSON;
     finally
       Obj.Free;
@@ -713,12 +724,30 @@ begin
     end;
     if JUnitOut <> '' then
       Obj.Add('junit_out', JUnitOut);
-    Obj.Add('output', RunOut);
+    ShownOut := McpCapLines(RunOut, AMaxLines, Omitted);
+    Obj.Add('output', ShownOut);
+    if Omitted > 0 then
+      Obj.Add('omitted_output_lines', Omitted);
     Result := Obj.AsJSON;
   finally
     Obj.Free;
   end;
   IsError := False;
+end;
+
+function McpBuildProjectFile(const AFile, AProjDir: string; out IsError: Boolean): string;
+var
+  Lpi : string;
+begin
+  IsError := True;
+  Lpi := AFile;
+  if not FilenameIsAbsolute(Lpi) and (AProjDir <> '') then
+    Lpi := CreateAbsolutePath(Lpi, AProjDir);
+  if not SameText(ExtractFileExt(Lpi), '.lpi') then
+    Exit('project_file must be a .lpi file: ' + AFile);
+  if not FileExists(Lpi) then
+    Exit('project_file not found: ' + Lpi);
+  Result := McpLazbuildJSON(Lpi, IsError);
 end;
 
 { ── Project-wide text search ─────────────────────────────────────────────── }

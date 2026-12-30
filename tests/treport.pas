@@ -25,6 +25,8 @@ type
     procedure TestTailKeepsTheLastLines;
     procedure TestTailOfShortTextIsAll;
     procedure TestTailIgnoresCrAndClosingBreak;
+    procedure TestCapLinesKeepsTheLastAndCountsTheRest;
+    procedure TestCapLinesLeavesShortTextAndNoLimitAlone;
     procedure TestReadTailOfAbsentFileSaysSo;
     procedure TestReadTailOfBigFileDropsThePartialLine;
     procedure TestHomeBecomesTildeInEveryForm;
@@ -112,6 +114,40 @@ procedure TTestReport.TestTailIgnoresCrAndClosingBreak;
 begin
   AssertEquals('b' + LineEnding + 'c' + LineEnding, McpTailLines('a'#13#10'b'#13#10'c'#13#10, 2));
   AssertEquals('c' + LineEnding, McpTailLines('a'#10'b'#10'c', 1));
+end;
+
+{ the output budget of project_run, project_run_output and ide_run_tests: the end of the output
+  stays (a failure list and a summary are at the end), and what was left out is counted }
+procedure TTestReport.TestCapLinesKeepsTheLastAndCountsTheRest;
+var
+  Omitted : Integer;
+begin
+  AssertEquals('line 8' + LineEnding + 'line 9' + LineEnding + 'line 10' + LineEnding,
+    McpCapLines(Numbered(10), 3, Omitted));
+  AssertEquals('seven lines left out', 7, Omitted);
+  AssertEquals('line 5' + LineEnding, McpCapLines(Numbered(5), 1, Omitted));
+  AssertEquals(4, Omitted);
+  { CR LF input, no closing break }
+  AssertEquals('b' + LineEnding + 'c' + LineEnding, McpCapLines('a'#13#10'b'#13#10'c', 2, Omitted));
+  AssertEquals(1, Omitted);
+end;
+
+procedure TTestReport.TestCapLinesLeavesShortTextAndNoLimitAlone;
+var
+  Omitted : Integer;
+begin
+  { no more lines than the budget: the text comes back exactly as it was }
+  AssertEquals(Numbered(3), McpCapLines(Numbered(3), 3, Omitted));
+  AssertEquals(0, Omitted);
+  AssertEquals('a'#10'b', McpCapLines('a'#10'b', 5, Omitted));
+  AssertEquals(0, Omitted);
+  AssertEquals('', McpCapLines('', 5, Omitted));
+  AssertEquals(0, Omitted);
+  { 0 (and less) is no limit, not "no lines" }
+  AssertEquals(Numbered(10), McpCapLines(Numbered(10), 0, Omitted));
+  AssertEquals(0, Omitted);
+  AssertEquals(Numbered(10), McpCapLines(Numbered(10), -1, Omitted));
+  AssertEquals(0, Omitted);
 end;
 
 procedure TTestReport.TestReadTailOfAbsentFileSaysSo;

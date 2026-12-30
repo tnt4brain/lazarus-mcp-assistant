@@ -23,8 +23,11 @@ uses
 function McpRunLaunch(Args: TJSONObject; out Err: Boolean): string;
 
 { Worker thread.  LaunchText is McpRunLaunch's answer; when the program started, waits up
-  to WaitSeconds for it to end and answers with its output and exit code. }
-function McpRunFinish(const LaunchText: string; WaitSeconds: Integer): string;
+  to WaitSeconds for it to end and answers with its output and exit code.  AMaxLines > 0 keeps
+  only the last AMaxLines lines of each stream (omitted_stdout_lines and omitted_stderr_lines
+  say how many were left out). }
+function McpRunFinish(const LaunchText: string; WaitSeconds: Integer;
+  AMaxLines: Integer = 0): string;
 
 implementation
 
@@ -32,7 +35,7 @@ uses
   Classes, SysUtils, SyncObjs, process, pipes, jsonparser, Controls, Forms,
   LazIDEIntf, ProjectIntf, MacroIntf, LazFileUtils, LazUTF8,
   {$IFDEF UNIX} BaseUnix, {$ENDIF}
-  McpToolContext, McpHeapReport, McpProgress, McpProcess;
+  McpToolContext, McpHeapReport, McpProgress, McpProcess, McpReport;
 
 const
   MaxBuffer = 256 * 1024;   { unread bytes kept per stream; the oldest are dropped }
@@ -621,15 +624,19 @@ end;
 
 { ── Reporting (worker thread) ────────────────────────────────────────────── }
 
-function ReportJSON(Run: TRunThread; Launch: TJSONObject): string;
+function ReportJSON(Run: TRunThread; Launch: TJSONObject; AMaxLines: Integer): string;
 var
   Obj, Heap: TJSONObject;
-  SOut, SErr: string;
+  SOut, SErr, CutOut, CutErr: string;
+  OmitOut, OmitErr: Integer;
   Trunc: Boolean;
   Done: Boolean;
 begin
   Done := Run.WaitDone(0);
   Run.Take(SOut, SErr, Trunc);
+  { the heap report is read from the whole of stderr: the budget cuts what is shown }
+  CutOut := McpCapLines(SOut, AMaxLines, OmitOut);
+  CutErr := McpCapLines(SErr, AMaxLines, OmitErr);
   Obj := TJSONObject.Create;
   try
     if Assigned(Launch) then
@@ -640,8 +647,12 @@ begin
       Obj.Add('exit_code', Run.ExitCode);
     if Run.InputOpen then
       Obj.Add('stdin_open', True);
-    Obj.Add('stdout', SOut);
-    Obj.Add('stderr', SErr);
+    Obj.Add('stdout', CutOut);
+    Obj.Add('stderr', CutErr);
+    if OmitOut > 0 then
+      Obj.Add('omitted_stdout_lines', OmitOut);
+    if OmitErr > 0 then
+      Obj.Add('omitted_stderr_lines', OmitErr);
     if ParseHeapReport(SErr, Heap) then
       Obj.Add('heap_report', Heap);
     if Trunc then
@@ -669,7 +680,8 @@ begin
   end;
 end;
 
-function McpRunFinish(const LaunchText: string; WaitSeconds: Integer): string;
+function McpRunFinish(const LaunchText: string; WaitSeconds: Integer;
+  AMaxLines: Integer): string;
 var
   Data: TJSONData;
   Run : TRunThread;
@@ -695,7 +707,7 @@ begin
       Inc(Waited, 100);
       if McpCancelRequested then Break;
     end;
-    Result := ReportJSON(Run, TJSONObject(Data));
+    Result := ReportJSON(Run, TJSONObject(Data), AMaxLines);
   finally
     Data.Free;
   end;
@@ -708,7 +720,10 @@ const
     '{"type":"object","properties":{' +
     '"timeout_s":{"type":"integer","description":"Seconds to wait (0..300, default 0 = do not wait) ' +
     'for the program to end or write something"},' +
-    '"stop":{"type":"boolean","description":"Terminate the program first"}}}';
+    '"stop":{"type":"boolean","description":"Terminate the program first"},' +
+    '"max_output_lines":{"type":"integer","description":"Keep only the last N lines of ' +
+    'stdout and of stderr (the lines before them are dropped, counted in omitted_stdout_lines and ' +
+    'omitted_stderr_lines). Default and 0: all of it"}}}';
 
 const
   SCHEMA_RUN_INPUT =
@@ -723,7 +738,7 @@ const
 function DispatchRunOutputTool(const Name: string; var Ctx: TMcpToolCall): Boolean;
 var
   Run  : TRunThread;
-  Wait, Waited, Last, I : Integer;
+  Wait, Waited, Last, I, MaxLines : Integer;
   Err  : string;
   IsInput : Boolean;
 begin
@@ -776,7 +791,10 @@ begin
       Sleep(100);
       if Run.WaitDone(0) or (Run.PendingSize = Last) then Break;
     end;
-  Ctx.Result := ReportJSON(Run, nil);
+  MaxLines := 0;
+  if Assigned(Ctx.Params) then
+    MaxLines := Ctx.Params.Get('max_output_lines', 0);
+  Ctx.Result := ReportJSON(Run, nil, MaxLines);
 end;
 
 procedure RegisterRunSchemas(Tools: TJSONArray);

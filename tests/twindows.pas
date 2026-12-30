@@ -54,6 +54,8 @@ type
     procedure TestRunTestsArguments;
     procedure TestDebugPreflightAndExit;
     procedure TestRunOutput;
+    procedure TestRunOutputBudget;
+    procedure TestRunTestsOutputBudget;
     procedure TestRunInput;
     procedure TestDebugRunOfBrokenProgram;
     procedure TestProjectFilesAndFormCreate;
@@ -642,6 +644,158 @@ begin
   finally
     Call('project_run_output', '{"stop":true}');
     Call('project_open', '{"file":' + JsonStr(WindoweeLpi) + '}');
+    McpDeleteTree(Dir);
+  end;
+end;
+
+{ max_output_lines: project_run and project_run_output keep the last N lines of each stream and say how
+  many they left out; without it everything comes back, as before. }
+procedure TTestProjectRuns.TestRunOutputBudget;
+var
+  Dir, Lpr, T, Out1 : string;
+  SL                : TStringList;
+  I, N              : Integer;
+begin
+  Dir := GetTempDir(False) + 'mcpbudgetprog' + PathDelim;
+  ForceDirectories(Dir);
+  Lpr := Dir + 'chatty.lpr';
+  SL := TStringList.Create;
+  try
+    SL.Text :=
+      'program chatty;' + LineEnding +
+      '{$mode objfpc}{$H+}' + LineEnding +
+      'uses SysUtils;' + LineEnding +
+      'var I: Integer;' + LineEnding +
+      'begin' + LineEnding +
+      '  if ParamStr(1) = ''late'' then Sleep(1500);' + LineEnding +
+      '  for I := 1 to 40 do WriteLn(''out '', I);' + LineEnding +
+      '  Flush(Output);' + LineEnding +
+      '  for I := 1 to 30 do WriteLn(StdErr, ''err '', I);' + LineEnding +
+      '  Flush(StdErr);' + LineEnding +
+      '  if ParamStr(1) <> '''' then Sleep(60000);' + LineEnding +
+      'end.' + LineEnding;
+    SL.SaveToFile(Lpr);
+  finally
+    SL.Free;
+  end;
+  Call('debug_stop', '{}');
+  Call('project_set_settings', '{}');
+  try
+    for I := 1 to 20 do
+    begin
+      T := Call('project_open', '{"file":' + JsonStr(Lpr) + '}');
+      if Pos('busy', T) = 0 then Break;
+      Sleep(500);
+    end;
+    CheckFalse(IsError(T), T);
+
+    { no budget: all of it, nothing counted as omitted }
+    T := Call('project_run', '{"timeout_s":30}');
+    CheckFalse(IsError(T), T);
+    CheckEquals('False', JPath(T, 'running'), T);
+    CheckTrue(Pos('out 1' + LineEnding, JPath(T, 'stdout')) = 1, 'first line kept: ' + T);
+    CheckTrue(Pos('out 40', JPath(T, 'stdout')) > 0, 'last line kept: ' + T);
+    CheckEquals('', JPath(T, 'omitted_stdout_lines'), 'nothing left out: ' + T);
+    CheckEquals('', JPath(T, 'omitted_stderr_lines'), 'nothing left out: ' + T);
+
+    { a budget: the last lines of each stream, and what was cut is counted }
+    T := Call('project_run', '{"timeout_s":30,"max_output_lines":5}');
+    CheckFalse(IsError(T), T);
+    Out1 := JPath(T, 'stdout');
+    CheckEquals('out 36' + LineEnding + 'out 37' + LineEnding + 'out 38' + LineEnding +
+                'out 39' + LineEnding + 'out 40' + LineEnding, Out1, 'stdout: ' + T);
+    CheckEquals('35', JPath(T, 'omitted_stdout_lines'), T);
+    CheckTrue(Pos('err 30', JPath(T, 'stderr')) > 0, 'stderr tail: ' + T);
+    CheckEquals('25', JPath(T, 'omitted_stderr_lines'), T);
+
+    { a budget larger than the output changes nothing }
+    T := Call('project_run', '{"timeout_s":30,"max_output_lines":500}');
+    CheckTrue(Pos('out 1' + LineEnding, JPath(T, 'stdout')) = 1, 'big budget: ' + T);
+    CheckEquals('', JPath(T, 'omitted_stdout_lines'), T);
+
+    { 0 is "all of it", as without the argument }
+    T := Call('project_run', '{"timeout_s":30,"max_output_lines":0}');
+    CheckTrue(Pos('out 1' + LineEnding, JPath(T, 'stdout')) = 1, 'budget 0 is no limit: ' + T);
+    CheckEquals('', JPath(T, 'omitted_stdout_lines'), T);
+
+    { project_run_output: the program writes late, the read gets the tail }
+    T := Call('project_run', '{"args":"late","timeout_s":0}');
+    CheckFalse(IsError(T), T);
+    T := Call('project_run_output', '{"timeout_s":15,"max_output_lines":5}');
+    CheckFalse(IsError(T), T);
+    Out1 := JPath(T, 'stdout');
+    CheckTrue(Pos('out 40', Out1) > 0, 'last line: ' + T);
+    N := 0;
+    for I := 1 to Length(Out1) do
+      if Out1[I] = #10 then Inc(N);
+    CheckTrue(N <= 5, 'at most 5 lines: ' + T);
+    CheckTrue(StrToIntDef(JPath(T, 'omitted_stdout_lines'), 0) >= 1, 'counted: ' + T);
+  finally
+    Call('project_run_output', '{"stop":true}');
+    Call('project_open', '{"file":' + JsonStr(WindoweeLpi) + '}');
+    McpDeleteTree(Dir);
+  end;
+end;
+
+{ max_output_lines for ide_run_tests: the end of the output stays (the summary is there), the counts
+  are read from all of it, and the cut lines are counted. }
+procedure TTestProjectRuns.TestRunTestsOutputBudget;
+var
+  Dir, Lpr, Lpi, T, Shown : string;
+  SL                      : TStringList;
+  I                       : Integer;
+begin
+  Dir := GetTempDir(False) + 'mcptestbudget' + PathDelim;
+  ForceDirectories(Dir);
+  Lpr := Dir + 'longlog.lpr';
+  Lpi := Dir + 'longlog.lpi';
+  SL := TStringList.Create;
+  try
+    SL.Text := 'program longlog;' + LineEnding + '{$mode objfpc}{$H+}' + LineEnding +
+               'var I: Integer;' + LineEnding + 'begin' + LineEnding +
+               '  for I := 1 to 60 do WriteLn(''log line '', I);' + LineEnding +
+               '  WriteLn(''Time:00.001 N:7 E:0 F:2 I:0'');' + LineEnding + 'end.' + LineEnding;
+    SL.SaveToFile(Lpr);
+  finally
+    SL.Free;
+  end;
+  Call('debug_stop', '{}');
+  Call('project_set_settings', '{}');
+  try
+    for I := 1 to 20 do
+    begin
+      T := Call('project_open', '{"file":' + JsonStr(Lpr) + '}');
+      if Pos('busy', T) = 0 then Break;
+      Sleep(500);
+    end;
+    CheckFalse(IsError(T), T);
+    CheckTrue(FileExists(Lpi), '.lpi written');
+    for I := 1 to 20 do
+    begin
+      T := Call('project_open', '{"file":' + JsonStr(WindoweeLpi) + '}');
+      if Pos('busy', T) = 0 then Break;
+      Sleep(500);
+    end;
+
+    T := Call('ide_run_tests', '{"test_project":' + JsonStr(Lpi) + '}');
+    CheckFalse(IsError(T), T);
+    CheckTrue(Pos('log line 1' + LineEnding, JPath(T, 'output')) = 1, 'whole output: ' + T);
+    CheckEquals('', JPath(T, 'omitted_output_lines'), 'nothing left out: ' + T);
+
+    T := Call('ide_run_tests', '{"test_project":' + JsonStr(Lpi) + ',"max_output_lines":3}');
+    CheckFalse(IsError(T), T);
+    Shown := JPath(T, 'output');
+    CheckEquals('log line 59' + LineEnding + 'log line 60' + LineEnding +
+                'Time:00.001 N:7 E:0 F:2 I:0' + LineEnding, Shown, 'the last 3 lines: ' + T);
+    CheckEquals('58', JPath(T, 'omitted_output_lines'), T);
+    CheckEquals('7', JPath(T, 'total'), 'counts from the whole output: ' + T);
+    CheckEquals('2', JPath(T, 'failures'), 'counts from the whole output: ' + T);
+    CheckEquals('False', JPath(T, 'passed'), T);
+
+    T := Call('ide_run_tests', '{"test_project":' + JsonStr(Lpi) + ',"max_output_lines":0}');
+    CheckTrue(Pos('log line 1' + LineEnding, JPath(T, 'output')) = 1, 'budget 0 is no limit: ' + T);
+    CheckEquals('', JPath(T, 'omitted_output_lines'), T);
+  finally
     McpDeleteTree(Dir);
   end;
 end;
